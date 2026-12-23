@@ -1543,7 +1543,7 @@ function mountBrand(el, initial, { site = null, title = () => S.auth.site_name }
 // ------------------------------------------------------------------ notification channels
 const KINDS = {
   slack: { name: 'Slack', help: 'https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://hooks.slack.com/services/…'], ['mention', 'Mention on outages', 'text', '<!channel>', 'Optional. e.g. <!here>, <!subteam^S123>, <@U123>.']] },
-  webhook: { name: 'Webhook', desc: 'Signed JSON for your triage tooling', fields: [['url', 'Endpoint URL', 'url', 'https://ops.example.com/hooks/nadi'], ['method', 'Method', 'select', ['POST', 'PUT']], ['secret', 'Signing secret', 'text', 'optional', 'Adds X-Nadi-Signature: sha256=HMAC(secret, timestamp + "." + body).'], ['headers', 'Extra headers', 'textarea', 'X-Api-Key: …']] },
+  webhook: { name: 'Webhook', desc: 'Any service with an HTTP API', fields: [['url', 'Endpoint URL', 'url', 'https://ops.example.com/hooks/nadi'], ['method', 'Method', 'select', ['POST', 'PUT', 'GET']], ['format', 'Message', 'select', [['nadi', "nadi's JSON"], ['json', 'My own JSON'], ['form', 'My own form fields'], ['text', 'My own text']]], ['body', 'Your message', 'body', '{\n  "text": "{{emoji}} {{title}}\\n{{message}}\\n{{url}}"\n}'], ['expect', 'The answer must contain', 'more', '"status": true', 'Optional. For services that say OK even when sending failed.'], ['secret', 'Signing secret', 'text', 'optional', 'Adds X-Nadi-Signature: sha256=HMAC(secret, timestamp + "." + body).'], ['headers', 'Extra headers', 'textarea', 'X-Api-Key: …']] },
   email: { name: 'Email', desc: 'Via your SMTP server', fields: [['to', 'Recipients', 'text', 'oncall@acme.com, cto@acme.com', 'Separate addresses with commas. Set up the mail server in Settings, Email.']] },
   discord: { name: 'Discord', help: 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks', desc: 'Channel webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://discord.com/api/webhooks/…']] },
   telegram: { name: 'Telegram', help: 'https://core.telegram.org/bots/tutorial', desc: 'Bot message', fields: [['bot_token', 'Bot token', 'text', '123456:ABC-DEF…'], ['chat_id', 'Chat ID', 'text', '-1001234567890']] },
@@ -1561,29 +1561,74 @@ const KINDS = {
 const kindLogo = (k) => html`<span class="klogo" aria-hidden="true">${k === 'webhook' || k === 'email' || !KINDS[k] ? ic(k === 'email' ? 'mail' : 'code') : html`<img src="/assets/channels/${k}.${k === 'google_chat' ? 'png' : 'svg'}" alt="">`}</span>`;
 
 /** The settings of one kind of channel. `brief` leaves out the advanced ones. */
-const channelFields = (kind, cfg, { brief = false } = {}) => KINDS[kind].fields.filter((f) => !brief || f[2] !== 'textarea').map(([key, label, type, ph, hint]) => field(label,
-  type === 'select' ? html`<select name="cfg.${key}">${options(ph.map((o) => [o, o]), cfg[key] || ph[0])}</select>`
+const channelFields = (kind, cfg, { brief = false } = {}) => KINDS[kind].fields.filter((f) => !brief || !(['textarea', 'body', 'more'].includes(f[2]) || f[0] === 'format')).map(([key, label, type, ph, hint]) => field(label,
+  type === 'select' ? html`<select name="cfg.${key}">${options(ph.map((o) => [o].flat().length > 1 ? o : [o, o]), cfg[key] || [ph[0]].flat()[0])}</select>`
+    : type === 'body' ? codeEditor(`cfg.${key}`, cfg[key] || '', { placeholder: ph, label })
     : type === 'textarea' ? codeEditor(`cfg.${key}`, headerLines(cfg[key]), { lang: 'headers', placeholder: ph, label })
       : html`<input type="${type === 'url' ? 'url' : 'text'}" name="cfg.${key}" value="${cfg[key] || ''}" placeholder="${ph}" class="code" autocomplete="off">`, hint || ''));
+/** Ready-made requests for services that nadi has no channel for. The parts in capitals are the reader's own. */
+const EXAMPLES = [
+  ['WhatsApp with Fonnte', { url: 'https://api.fonnte.com/send', method: 'POST', format: 'form', headers: 'Authorization: YOUR_TOKEN', body: 'target=0812XXXXXXXX\nmessage={{emoji}} *{{title}}*\\n{{message}}\\n{{url}}', expect: '"status": true' }],
+  ['SMS with Twilio', { url: 'https://ACCOUNT_SID:AUTH_TOKEN@api.twilio.com/2010-04-01/Accounts/ACCOUNT_SID/Messages.json', method: 'POST', format: 'form', headers: '', body: 'To=+62812XXXXXXXX\nFrom=+1XXXXXXXXXX\nBody={{title}}. {{message}}', expect: '' }],
+  ['LINE', { url: 'https://api.line.me/v2/bot/message/push', method: 'POST', format: 'json', headers: 'Authorization: Bearer YOUR_TOKEN', body: '{\n  "to": "USER_OR_GROUP_ID",\n  "messages": [\n    { "type": "text", "text": "{{emoji}} {{title}}\\n{{message}}\\n{{url}}" }\n  ]\n}', expect: '' }],
+  ['Something else, as JSON', { method: 'POST', format: 'json', body: '{\n  "text": "{{emoji}} {{title}}\\n{{message}}\\n{{url}}"\n}' }],
+];
+/** The webhook form: its message only shows when it is written by hand, with the placeholders to click. */
+function mountWebhook(form, names) {
+  const el = (n) => form.elements[`cfg.${n}`], row = (n) => el(n).closest('.field');
+  const set = (n, v) => { el(n).value = v; el(n).dispatchEvent(new Event('change', { bubbles: true })); };
+  row('body').insertAdjacentHTML('beforeend', String(html`<div class="phs">${names.map((n) => html`<button type="button" class="chip mono" data-ph="${n}">${n}</button>`)}</div><span class="hint">Click one to add it. nadi fills in the real value, and leaves it empty when an alert doesn't have it.</span>`));
+  row('format').insertAdjacentHTML('beforeend', String(html`<span class="hint"><button type="button" class="linkish" data-ex>Start from an example</button>, like WhatsApp, SMS or LINE.</span>`));
+  const paint = () => {
+    const get = el('method').value === 'GET', own = !get && el('format').value !== 'nadi';
+    row('format').hidden = get; row('body').hidden = !own;
+  };
+  el('method').addEventListener('change', paint); el('format').addEventListener('change', paint);
+  on(form, 'click', '[data-ph]', (e, b) => { const t = el('body'); t.focus(); if (!document.execCommand('insertText', false, `{{${b.dataset.ph}}}`)) { t.setRangeText(`{{${b.dataset.ph}}}`, t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input')); } });
+  on(form, 'click', '[data-ex]', (e, b) => menu(b, EXAMPLES.map(([label, cfg]) => ({ label, act: () => Object.entries(cfg).forEach(([k, v]) => set(k, v)) })), { align: 'start' }));
+  paint();
+}
 const channelConfig = (form) => Object.fromEntries(Object.entries(formData(form)).filter(([k]) => k.startsWith('cfg.')).map(([k, v]) => [k.slice(4), v]));
 const showSent = (el, r) => { el.className = `result ${r.ok ? 'ok' : 'bad'}`; el.innerHTML = String(html`${ic(r.ok ? 'check' : 'alert')}<span title="${r.error || ''}">${r.ok ? 'Sent. Check that it arrived.' : r.error}</span>`); };
 
+const span = (n) => (n % 60 ? plural(n, 'minute') : plural(n / 60, 'hour'));
+/** Choices in minutes, including a value that was set over the API. */
+const minutes = (now, off, label) => [[0, off], ...[...new Set([5, 10, 15, 30, 60, 120, now])].filter(Boolean).sort((a, b) => a - b).map((n) => [n, label(n)])];
+
 async function viewChannels({ root }) {
-  const { channels } = await api('/channels');
+  const { channels, reminders: rem, placeholders } = await api('/channels');
   root.innerHTML = String(html`<div class="page">
     ${pageHead('Notifications', 'Where nadi sends outages, recoveries, incidents, maintenance and expiring certificates.')}
     ${channels.length ? html`<div class="tw-x"><table class="table"><thead><tr><th>Channel</th><th>Monitors</th><th>Last delivery</th><th></th></tr></thead><tbody>
-      ${channels.map(({ channel: c, last_ok, last_at, last_error, monitor_count }) => html`<tr>
+      ${channels.map(({ channel: c, last_ok, last_at, last_error, monitor_count, waiting }) => html`<tr>
         <td><div class="row">${kindLogo(c.kind)}<div><b>${c.name}</b><div class="faint small">${KINDS[c.kind]?.name || c.kind}${c.is_default ? ', used for new monitors' : ''}</div></div></div></td>
         <td>${monitor_count}</td>
-        <td>${!c.enabled ? html`<span class="faint">Turned off</span>` : last_at ? html`<span class="dot ${last_ok ? 'up' : 'down'}"></span> ${last_ok ? 'Delivered' : html`<b class="bad">Failed</b>`} <span class="faint">${ago(last_at)}</span>${last_ok ? '' : html`<div class="faint small">${last_error}</div>`}` : html`<span class="faint">Nothing sent yet</span>`}</td>
+        <td>${!c.enabled ? html`<span class="faint">Turned off</span>` : last_at ? html`<span class="dot ${last_ok ? 'up' : 'down'}"></span> ${last_ok ? 'Delivered' : html`<b class="bad">Failed</b>`} <span class="faint">${ago(last_at)}</span>${last_ok ? '' : html`<div class="faint small">${last_error}</div>`}` : html`<span class="faint">Nothing sent yet</span>`}${waiting ? html`<div class="small warn">${plural(waiting, 'alert')} waiting to be sent</div>` : ''}</td>
         <td class="actions">${can('editor') ? html`<button class="btn sm" data-test="${c.id}">Send test</button> ` : ''}<button class="icon-btn" data-more="${c.id}" aria-label="Actions for ${c.name}">${ic('more')}</button></td></tr>`)}
     </tbody></table></div>` : blank('channels', { slim: true, icon: 'bell', title: 'No channels yet', text: can('editor') ? 'Choose a service below. nadi sends it a message when something goes down and when it recovers.' : 'Ask an Editor or Admin to add the first one.' })}
+    ${can('editor') && channels.length ? html`<form id="rf">${block('When nobody reacts', html`An outage stays quiet once someone acknowledges its incident, writes an update there, or the monitor recovers.`, html`
+      ${rem.auto_incidents ? '' : html`<p class="note">${ic('alert')}<span>This needs incidents that open by themselves. An Admin can turn that on in Settings, General.</span></p>`}
+      <div class="grid2">${field('Repeat the alert', html`<select name="remind_every_min">${options(minutes(rem.remind_every_min, 'Never', (n) => `Every ${span(n)}`), rem.remind_every_min)}</select>`, 'To the channels that got it first.')}
+        ${field('Also alert someone else', html`<select name="escalate_after_min">${options(minutes(rem.escalate_after_min, 'Never', (n) => `After ${span(n)}`), rem.escalate_after_min)}</select>`, 'For example a phone, when nobody saw the chat.')}</div>
+      <div id="second">${field('Which channels', html`<div class="checklist">${channels.map(({ channel: c }) => html`<label><input type="checkbox" name="escalate_channels" data-multi value="${c.id}" ${raw(rem.escalate_channels.includes(c.id) ? 'checked' : '')}><span>${c.name}</span><small>${KINDS[c.kind]?.name || c.kind}${c.enabled ? '' : ', turned off'}</small></label>`)}</div>`)}</div>
+      <div><button class="btn primary">Save</button></div>`)}</form>` : ''}
     ${can('editor') ? html`${secHead('Add a channel')}<div class="kinds">${Object.entries(KINDS).map(([k, x]) => html`<button type="button" class="kind" data-add="${k}">${kindLogo(k)}<span><b>${x.name}</b><small>${x.desc}</small></span>${ic('plus')}</button>`)}</div>` : ''}
     ${secHead('Webhook payload', html`Use <code>event</code> and <code>dedup_key</code> to route, group and resolve alerts in your own tools.`)}
     ${codeBlock(JSON.stringify({ event: 'monitor.down', title: 'API is down', message: 'HTTP 503 (expected 200-299)', severity: 'critical', url: `${S.auth.base_url}/incidents/42`, monitor: { id: 7, name: 'API', kind: 'http', target: 'https://api.acme.com/health', group: 'Production' }, dedup_key: 'nadi-monitor-7', timestamp: 1767225600000, source: { name: S.auth.site_name, app: 'nadi', version: S.auth.version } }, null, 2), 'json', { title: 'POST, application/json' })}
-    <p class="muted small">Events: monitor.down, monitor.up, monitor.cert_expiring, incident.created, incident.updated, incident.resolved, maintenance.scheduled, maintenance.started, maintenance.completed, test</p>
+    <p class="muted small">Events: monitor.down, monitor.reminder, monitor.up, monitor.cert_expiring, incident.created, incident.updated, incident.resolved, maintenance.scheduled, maintenance.started, maintenance.completed, test</p>
   </div>`);
+
+  const rf = $('#rf', root);
+  if (rf) {
+    const paint = () => { $('#second', rf).hidden = rf.elements.escalate_after_min.value === '0'; };
+    rf.elements.escalate_after_min.addEventListener('change', paint); paint();
+    rf.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(rf);
+      await busy(rf.querySelector('.btn.primary'), () => api('/channels/reminders', { method: 'PUT', body: { remind_every_min: +f.remind_every_min, escalate_after_min: +f.escalate_after_min, escalate_channels: f.escalate_channels || [] } }));
+      toast('Saved'); again(root);
+    };
+  }
 
   const form = (kind, existing) => {
     const def = KINDS[kind];
@@ -1594,6 +1639,7 @@ async function viewChannels({ root }) {
       ${toggle('is_default', existing ? existing.is_default : true, 'Use for new monitors', 'Also receives maintenance and incident alerts.')}
       ${existing ? toggle('enabled', existing.enabled, 'Turned on') : toggle('apply_to_all', true, 'Use for all existing monitors')}
     </div><div class="modal-f"><button type="button" class="btn" id="ctest">Send test</button><div id="cres" class="result" role="status"></div><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">${existing ? 'Save changes' : 'Add channel'}</button></div></form>`);
+    if (kind === 'webhook') mountWebhook($('#cf', m.el), placeholders);
     const payload = () => { const f = formData($('#cf', m.el)); return { name: f.name, kind, config: channelConfig($('#cf', m.el)), is_default: f.is_default, enabled: f.enabled ?? true, apply_to_all: f.apply_to_all }; };
     $('#ctest', m.el).onclick = async (e) => {
       showSent($('#cres', m.el), await busy(e.currentTarget, () => api('/channels/test', { method: 'POST', body: payload() })));

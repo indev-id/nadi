@@ -3,7 +3,7 @@ use crate::auth::{CurrentUser, Role};
 use crate::db::fresh_id;
 use crate::error::{ApiResult, AppError};
 use crate::models::{Channel, CHANNEL_COLS};
-use crate::notify::{self, channels, Alert};
+use crate::notify::{self, channels, template, Alert};
 use crate::util::now_ms;
 use axum::extract::{Path, State};
 use axum::Json;
@@ -20,7 +20,8 @@ pub async fn list(State(app): State<AppState>, u: CurrentUser) -> ApiResult<Json
                    (SELECT ok FROM notification_log WHERE channel_id=channels.id ORDER BY ts DESC LIMIT 1),
                    (SELECT ts FROM notification_log WHERE channel_id=channels.id ORDER BY ts DESC LIMIT 1),
                    (SELECT error FROM notification_log WHERE channel_id=channels.id ORDER BY ts DESC LIMIT 1),
-                   (SELECT COUNT(*) FROM monitor_channels WHERE channel_id=channels.id)
+                   (SELECT COUNT(*) FROM monitor_channels WHERE channel_id=channels.id),
+                   (SELECT COUNT(*) FROM outbox WHERE channel_id=channels.id)
                  FROM channels ORDER BY name COLLATE NOCASE"
             ))?;
             let v: Vec<Value> = st
@@ -36,13 +37,56 @@ pub async fn list(State(app): State<AppState>, u: CurrentUser) -> ApiResult<Json
                         "last_at": r.get::<_, Option<i64>>(8)?,
                         "last_error": last_error,
                         "monitor_count": r.get::<_, i64>(10)?,
+                        "waiting": r.get::<_, i64>(11)?,
                     }))
                 })?
                 .collect::<Result<_, _>>()?;
             Ok(v)
         })
         .await?;
-    Ok(Json(json!({ "channels": v, "kinds": channels::KINDS })))
+    let s = app.settings.read();
+    // A removed channel may still be in the settings.
+    let known = |id: &&i64| v.iter().any(|c| c["channel"]["id"] == **id);
+    let reminders = json!({
+        "remind_every_min": s.remind_every_min,
+        "escalate_after_min": s.escalate_after_min,
+        "escalate_channels": s.escalate_channels.iter().filter(known).collect::<Vec<_>>(),
+        "auto_incidents": s.auto_incidents,
+    });
+    Ok(Json(json!({ "channels": v, "kinds": channels::KINDS, "placeholders": template::NAMES, "reminders": reminders })))
+}
+
+/// What happens when nobody reacts to an outage.
+#[derive(Deserialize)]
+pub struct RemindersInput {
+    #[serde(default)]
+    pub remind_every_min: i64,
+    #[serde(default)]
+    pub escalate_after_min: i64,
+    #[serde(default)]
+    pub escalate_channels: Vec<i64>,
+}
+
+pub async fn set_reminders(State(app): State<AppState>, u: CurrentUser, Json(i): Json<RemindersInput>) -> ApiResult<Json<Value>> {
+    u.require(Role::Editor)?;
+    if !(0..=1440).contains(&i.remind_every_min) || !(0..=1440).contains(&i.escalate_after_min) {
+        return Err(AppError::bad("Choose between 1 minute and 24 hours, or 0 to turn it off"));
+    }
+    let known: Vec<i64> = app.db.call(|c| Ok(c.prepare("SELECT id FROM channels")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).await?;
+    let mut to: Vec<i64> = i.escalate_channels.into_iter().filter(|id| known.contains(id)).collect();
+    to.sort_unstable();
+    to.dedup();
+    if i.escalate_after_min > 0 && to.is_empty() {
+        return Err(AppError::bad("Choose the channel to alert when nobody reacts"));
+    }
+    app.update_settings(|s| {
+        s.remind_every_min = i.remind_every_min;
+        s.escalate_after_min = i.escalate_after_min;
+        s.escalate_channels = to;
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

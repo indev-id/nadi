@@ -25,6 +25,8 @@ use tokio::sync::{mpsc, oneshot};
 pub enum ChangeOp {
     Status { monitor: Arc<Monitor>, at: i64, change: Change, message: String },
     Cert { monitor: Arc<Monitor>, warning: CertWarning },
+    /// Look for outages nobody reacted to. Handled here, so a reminder can't overtake the recovery.
+    Remind,
     Flush(oneshot::Sender<()>),
 }
 
@@ -257,6 +259,7 @@ pub async fn change_loop(app: AppState, mut rx: mpsc::UnboundedReceiver<ChangeOp
         match op {
             ChangeOp::Status { monitor, at, change, message } => on_change(&app, &monitor, at, change, message).await,
             ChangeOp::Cert { monitor, warning } => on_cert(&app, &monitor, warning).await,
+            ChangeOp::Remind => remind(&app).await,
             ChangeOp::Flush(done) => {
                 let _ = done.send(());
             }
@@ -292,7 +295,7 @@ async fn on_cert(app: &AppState, m: &Monitor, w: CertWarning) {
     .monitor(m.summary())
     .dedup(format!("nadi-cert-{id}"))
     .url(format!("{}/monitors/{id}", app.base_url()));
-    notify::send(app, &channels, alert);
+    notify::send(app, &channels, alert).await;
 }
 
 /// The automatic incident a change belongs to, and the channels to alert.
@@ -341,7 +344,18 @@ fn store_change(c: &mut Connection, m: &Monitor, at: i64, change: Change, messag
         (Change::Down, open) => open,
         _ => None,
     };
-    let channels = channel_ids_for(&tx, m.id)?;
+    let mut channels = channel_ids_for(&tx, m.id)?;
+    if let Change::Up { after_ms } = change {
+        // Whoever was alerted because nobody reacted also has to hear that it's over, even when the incident was closed by hand.
+        let more: Option<Option<String>> = tx
+            .query_row(
+                "SELECT escalated_to FROM incidents WHERE source='auto' AND monitor_id=? AND (resolved_at IS NULL OR resolved_at>=?) ORDER BY id DESC LIMIT 1",
+                (m.id, at - after_ms),
+                |r| r.get(0),
+            )
+            .optional()?;
+        add_missing(&mut channels, &escalated(more.flatten().as_deref()));
+    }
     tx.commit()?;
     Ok((incident, channels))
 }
@@ -375,8 +389,110 @@ async fn on_change(app: &AppState, m: &Arc<Monitor>, at: i64, change: Change, me
         .monitor(m.summary())
         .dedup(format!("nadi-monitor-{}", m.id))
         .url(incident.map_or_else(|| format!("{base}/monitors/{}", m.id), |id| format!("{base}/incidents/{id}")));
-    notify::send(app, &channels, alert.clone());
+    notify::send(app, &channels, alert.clone()).await;
     notify::notify_subscribers(app, Audience::Monitors(&[m.id]), &alert).await;
+}
+
+fn escalated(json: Option<&str>) -> Vec<i64> {
+    json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+}
+
+fn add_missing(to: &mut Vec<i64>, more: &[i64]) {
+    for id in more {
+        if !to.contains(id) {
+            to.push(*id);
+        }
+    }
+}
+
+const MINUTE_MS: i64 = 60_000;
+
+/// Whether it is time to repeat the alert, and to bring in the second channel.
+fn reminder_due(now: i64, opened: i64, reminded: Option<i64>, was_escalated: bool, every_min: i64, escalate_after_min: i64) -> (bool, bool) {
+    // After a day of silence, six hours apart is often enough.
+    let gap = if now - opened > DAY_MS { every_min.max(360) } else { every_min } * MINUTE_MS;
+    let remind = every_min > 0 && now - reminded.unwrap_or(opened) >= gap;
+    let escalate = escalate_after_min > 0 && !was_escalated && now - opened >= escalate_after_min * MINUTE_MS;
+    (remind, escalate)
+}
+
+struct Reminder {
+    monitor: Monitor,
+    incident: i64,
+    opened: i64,
+    channels: Vec<i64>,
+}
+
+/// Which outages to remind about now. They are marked at once, so a crash can't repeat them endlessly.
+fn take_reminders(c: &mut Connection, now: i64, down: &HashSet<i64>, every: i64, after: i64, second: &[i64]) -> Result<Vec<Reminder>, AppError> {
+    let tx = c.transaction()?;
+    // Someone who wrote an update is on it, like someone who acknowledged.
+    type Open = (i64, i64, i64, Option<i64>, Option<String>);
+    let open: Vec<Open> = tx
+        .prepare_cached(
+            "SELECT id,monitor_id,created_at,reminded_at,escalated_to FROM incidents i WHERE status!='resolved' AND source='auto' AND monitor_id IS NOT NULL
+             AND acknowledged_at IS NULL AND NOT EXISTS (SELECT 1 FROM incident_updates u WHERE u.incident_id=i.id AND u.created_by IS NOT NULL)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut out = vec![];
+    for (incident, monitor, opened, reminded, already) in open {
+        let (remind, escalate) = reminder_due(now, opened, reminded, already.is_some(), every, if second.is_empty() { 0 } else { after });
+        if !down.contains(&monitor) || !(remind || escalate) {
+            continue;
+        }
+        let mut channels = vec![];
+        if remind {
+            channels = channel_ids_for(&tx, monitor)?;
+            add_missing(&mut channels, &escalated(already.as_deref()));
+            // Where the first alert hasn't arrived yet, reminders would only pile up behind it.
+            let mut waiting = tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM outbox WHERE channel_id=?)")?;
+            let mut free = Vec::with_capacity(channels.len());
+            for id in channels {
+                if !waiting.query_row([id], |r| r.get::<_, bool>(0))? {
+                    free.push(id);
+                }
+            }
+            channels = free;
+            tx.execute("UPDATE incidents SET reminded_at=? WHERE id=?", (now, incident))?;
+        }
+        if escalate {
+            add_missing(&mut channels, second);
+            tx.execute("UPDATE incidents SET escalated_to=? WHERE id=?", (serde_json::to_string(second)?, incident))?;
+        }
+        out.push(Reminder { monitor: Monitor::load(&tx, monitor)?, incident, opened, channels });
+    }
+    tx.commit()?;
+    Ok(out)
+}
+
+/// Repeats the alerts of outages that nobody acknowledged, and brings in the second channel.
+async fn remind(app: &AppState) {
+    let (every, after, second) = {
+        let s = app.settings.read();
+        (s.remind_every_min, s.escalate_after_min, s.escalate_channels.clone())
+    };
+    // Paused monitors and those in maintenance are not down, so they stay quiet.
+    let down: HashMap<i64, String> = app.live.read().iter().filter(|(_, l)| l.status == DOWN).map(|(id, l)| (*id, l.message.clone())).collect();
+    if down.is_empty() || (every == 0 && after == 0) {
+        return;
+    }
+    let (ids, now) = (down.keys().copied().collect::<HashSet<_>>(), now_ms());
+    let due = match app.db.call(move |c| take_reminders(c, now, &ids, every, after, &second)).await {
+        Ok(due) => due,
+        Err(e) => return tracing::error!("could not look for outages to remind about: {e}"),
+    };
+    for r in due {
+        let m = &r.monitor;
+        let why = down.get(&m.id).map(String::as_str).unwrap_or_default();
+        let text = format!("Down for {}, and nobody has acknowledged it yet. {why}", fmt_duration(now - r.opened));
+        tracing::info!(monitor = m.id, "{} is still down: {text}", m.name);
+        let alert = Alert::new("monitor.reminder", format!("{} is still down", m.name), text, "critical")
+            .monitor(m.summary())
+            .dedup(format!("nadi-monitor-{}", m.id))
+            .url(format!("{}/incidents/{}", app.base_url(), r.incident));
+        notify::send(app, &r.channels, alert).await;
+    }
 }
 
 /// Stop checking, store what is on its way to the database and send alerts that were just raised.
@@ -517,7 +633,10 @@ pub async fn background_loops(app: AppState) {
     let mut prune = tokio::time::interval(Duration::from_secs(3600));
     loop {
         tokio::select! {
-            _ = maint.tick() => refresh_maintenance(&app).await,
+            _ = maint.tick() => {
+                refresh_maintenance(&app).await;
+                let _ = app.changes.send(ChangeOp::Remind);
+            }
             _ = prune.tick() => prune_old(&app).await,
         }
     }
@@ -554,5 +673,26 @@ async fn prune_old(app: &AppState) {
         Ok(n) if n > 0 => tracing::info!("pruned {n} checks older than {days} days"),
         Err(e) => tracing::warn!("prune failed: {e}"),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reminders_come_on_time_and_slow_down() {
+        let due = |min: i64, last: Option<i64>, second: bool| reminder_due(min * MINUTE_MS, 0, last.map(|m| m * MINUTE_MS), second, 10, 30);
+        assert_eq!(due(9, None, false), (false, false));
+        assert_eq!(due(10, None, false), (true, false));
+        assert_eq!(due(19, Some(10), false), (false, false));
+        assert_eq!(due(30, Some(20), false), (true, true));
+        assert_eq!(due(40, Some(30), true), (true, false));
+        // After a day, every six hours.
+        assert_eq!(due(1500, Some(1450), true), (false, false));
+        assert_eq!(due(1810, Some(1450), true), (true, false));
+        // Each of the two works alone, and both can be off.
+        assert_eq!(reminder_due(60 * MINUTE_MS, 0, None, false, 0, 30), (false, true));
+        assert_eq!(reminder_due(60 * MINUTE_MS, 0, None, false, 0, 0), (false, false));
     }
 }

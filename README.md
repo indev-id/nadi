@@ -27,7 +27,10 @@ the moment something breaks, and keeps your users informed on a status page.
 - **One command to install**, and four short steps to set up. No database to run, nothing else to install
 - **Light**: one program of 11 MB. 100 monitors, checked every 10 seconds, take about 16 MB of memory
 - **Fewer false alarms**: a failure is checked again before anyone is woken up
-- **Alerts that arrive**: 14 kinds of channels, always in order, and tried again when Slack itself is down
+- **Alerts that arrive**: 14 kinds of channels, always in order, and tried again when Slack itself is down, even
+  after a restart
+- **Someone reacts**: nadi can repeat an alert until it is acknowledged, and then alert someone else
+- **Any other service**: write the message yourself, for WhatsApp, SMS, LINE or whatever has an HTTP API
 - **Easy to move to**: [bring your monitors](#move-here) from Uptime Kuma, UptimeRobot or Better Stack
 - **Private by design**: the dashboard can stay on your own network while the status page is public
 - **Yours**: your logo, your color, your server

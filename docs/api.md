@@ -134,6 +134,7 @@ jq '{data: .}' nadi.json | curl https://other.example.com/api/import -H "Authori
 | --- | --- |
 | `/api/dashboard`, `/api/counts` | The numbers of the dashboard |
 | `/api/channels` | Channels. `/{id}/test` sends a test, `/{id}/log` lists what was sent |
+| `PUT /api/channels/reminders` | [When nobody reacts](notifications.md#when-nobody-reacts): `remind_every_min`, `escalate_after_min` (0 is off) and `escalate_channels` |
 | `/api/pages` | Status pages. `/{id}/subscribers` lists who subscribed |
 | `/api/users`, `/api/teams`, `/api/invites` | People, for Admins |
 | `/api/settings`, `/api/brand` | Settings, for Admins |

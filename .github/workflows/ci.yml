@@ -27,7 +27,11 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - name: Live server test
-        run: cargo build --locked && python3 tests/live.py
+        run: |
+          cargo build --locked
+          python3 tests/alerts.py & alerts=$!
+          python3 tests/live.py
+          wait $alerts
       - name: Check UI modules parse
         run: for f in web/*.js; do cp "$f" "$RUNNER_TEMP/m.mjs"; node --check "$RUNNER_TEMP/m.mjs"; done
       - run: sh -n install.sh

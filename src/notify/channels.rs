@@ -1,6 +1,6 @@
 //! Notification providers. Each one maps an [`Alert`] to the provider's native format.
 
-use super::{email, Alert, Fail};
+use super::{email, template, Alert, Fail};
 use crate::app::AppState;
 use crate::engine::checks::{read_up_to, root_cause, truncate};
 use crate::models::Channel;
@@ -50,6 +50,9 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<(), String> {
         if !v.is_empty() && !(v.starts_with("https://") || v.starts_with("http://")) {
             return Err(format!("'{k}' must be an http(s) URL"));
         }
+    }
+    if kind == "webhook" {
+        template::validate(s(cfg, "url"), &s(cfg, "method").to_uppercase(), s(cfg, "format"), s(cfg, "body"))?;
     }
     Ok(())
 }
@@ -278,14 +281,27 @@ fn request(app: &AppState, ch: &Channel, a: &Alert) -> Result<Option<reqwest::Re
 async fn deliver_webhook(app: &AppState, ch: &Channel, a: &Alert) -> Result<(), Fail> {
     let cfg = &ch.config;
     let link = a.url.clone().unwrap_or_else(|| app.base_url());
-    let body = serde_json::to_vec(&json!({
+    let values = template::Values::new(a, &link, &app.site_name());
+    let method = match s(cfg, "method").to_uppercase().as_str() {
+        "PUT" => reqwest::Method::PUT,
+        "GET" => reqwest::Method::GET,
+        _ => reqwest::Method::POST,
+    };
+    let own = template::body(s(cfg, "format"), s(cfg, "body"), &values).map_err(Fail::permanent)?;
+    let nadi = || serde_json::to_vec(&json!({
         "event": a.event, "title": a.title, "message": a.message, "severity": a.severity, "url": link,
         "monitor": a.monitor, "incident": a.incident, "maintenance": a.maintenance, "dedup_key": a.dedup_key,
         "timestamp": a.timestamp, "source": { "name": app.site_name(), "app": "nadi", "version": env!("CARGO_PKG_VERSION") }
-    }))
-    .map_err(|e| Fail::permanent(e.to_string()))?;
+    }));
+    let (mime, body) = match own {
+        _ if method == reqwest::Method::GET => ("", vec![]),
+        Some((mime, body)) => (mime, body.into_bytes()),
+        None => ("application/json", nadi().map_err(|e| Fail::permanent(e.to_string()))?),
+    };
     let mut headers = HeaderMap::new();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if !mime.is_empty() {
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+    }
     let mut set = |k: &str, v: &str| {
         // Replaces, so a Content-Type of your own is not sent next to the default one.
         if let (Ok(k), Ok(v)) = (HeaderName::from_bytes(k.trim().as_bytes()), HeaderValue::from_str(v.trim())) {
@@ -307,9 +323,24 @@ async fn deliver_webhook(app: &AppState, ch: &Channel, a: &Alert) -> Result<(), 
         set("X-Nadi-Timestamp", &ts);
         set("X-Nadi-Signature", &format!("sha256={}", hex::encode(mac.finalize().into_bytes())));
     }
-    let method = if s(cfg, "method").eq_ignore_ascii_case("PUT") { reqwest::Method::PUT } else { reqwest::Method::POST };
-    let url = require(cfg, "url").map_err(Fail::permanent)?;
-    check(app.http.request(method, url).headers(headers).body(body).send().await).await
+    let url = require(cfg, "url").and_then(|u| template::url(u, &values)).map_err(Fail::permanent)?;
+    let mut answer = accept(app.http.request(method, url).headers(headers).body(body).send().await).await?;
+    // Some services say "200 OK" and write in the text that it failed.
+    let expect = s(cfg, "expect");
+    if expect.is_empty() {
+        return Ok(());
+    }
+    let text = read_up_to(&mut answer, 65_536).await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    if squeeze(&text).contains(&squeeze(expect)) {
+        return Ok(());
+    }
+    Err(Fail::new(format!("The answer doesn't contain {expect}: {}", truncate(text.trim(), 200))))
+}
+
+/// For comparing answers: `"status": true` and `"status":true` are the same.
+fn squeeze(s: &str) -> String {
+    s.split_whitespace().collect::<String>().to_lowercase()
 }
 
 async fn deliver_email(app: &AppState, ch: &Channel, a: &Alert, only: &[String]) -> Result<(), Fail> {
@@ -331,6 +362,10 @@ fn post_json(app: &AppState, url: &str, body: &Value, headers: &[(String, String
 
 /// Error texts are stored and shown in the dashboard, so they never include the address: it often is the secret.
 pub async fn check(res: Result<reqwest::Response, reqwest::Error>) -> Result<(), Fail> {
+    accept(res).await.map(|_| ())
+}
+
+async fn accept(res: Result<reqwest::Response, reqwest::Error>) -> Result<reqwest::Response, Fail> {
     let mut r = match res {
         Ok(r) => r,
         Err(e) if e.is_timeout() => return Err(Fail::new("No answer in time")),
@@ -339,7 +374,7 @@ pub async fn check(res: Result<reqwest::Response, reqwest::Error>) -> Result<(),
     };
     let code = r.status();
     if code.is_success() {
-        return Ok(());
+        return Ok(r);
     }
     if code.is_redirection() {
         return Err(Fail::permanent(format!("HTTP {code}: the address has moved. Use the final address, for example https instead of http")));
