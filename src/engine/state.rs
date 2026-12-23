@@ -2,6 +2,7 @@
 //! a recovery or a certificate warning lives here and is tested here.
 
 use super::checks::CheckResult;
+use super::tls::{soonest, Cert};
 use crate::app::{DOWN, MAINTENANCE, PENDING, UNKNOWN, UP};
 use crate::util::DAY_MS;
 use serde::Serialize;
@@ -31,6 +32,8 @@ pub struct Live {
     #[serde(skip)]
     pub outage: Option<i64>,
     pub cert_expires_at: Option<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub certs: Vec<Cert>,
     /// The certificate (by expiry) and the number of days we last warned about.
     #[serde(skip)]
     pub cert_warned: Option<(i64, i64)>,
@@ -52,6 +55,7 @@ impl Default for Live {
             fails: 0,
             outage: None,
             cert_expires_at: None,
+            certs: vec![],
             cert_warned: None,
             last_push: None,
             day: Day::default(),
@@ -89,6 +93,7 @@ impl Live {
         let skip = self.recent.len().saturating_sub(40);
         Live {
             message: self.message.clone(),
+            certs: vec![],
             day: Day::default(),
             recent: self.recent.iter().skip(skip).copied().collect(),
             ..*self
@@ -141,13 +146,18 @@ impl Live {
         }
         self.recent.push_back(Beat { t: now, s: status, l: res.latency_ms });
         self.day.add(now, status, res.latency_ms);
-        Applied { status, change, cert: self.check_cert(now, res.cert_expires_at, cert_warn_days) }
+        let expires_at = soonest(&res.certs).map(|c| c.expires_at);
+        if res.ok || expires_at.is_some() {
+            self.cert_expires_at = expires_at;
+            self.certs.clone_from(&res.certs);
+        }
+        // When it ran out and the check failed, the outage says so already.
+        let news = expires_at.filter(|at| res.ok || *at > now);
+        Applied { status, change, cert: news.and_then(|at| self.check_cert(now, at, cert_warn_days)) }
     }
 
     /// Warn at the monitor's setting and then at 30, 14, 7, 3 and 1 days before expiry, once each per certificate.
-    fn check_cert(&mut self, now: i64, expires_at: Option<i64>, warn_days: i64) -> Option<CertWarning> {
-        let exp = expires_at?;
-        self.cert_expires_at = Some(exp);
+    fn check_cert(&mut self, now: i64, exp: i64, warn_days: i64) -> Option<CertWarning> {
         let days_left = (exp - now).div_euclid(DAY_MS);
         let level = [warn_days, 30, 14, 7, 3, 1].into_iter().filter(|t| *t <= warn_days && days_left <= *t).min()?;
         // Servers behind one address can answer with different certificates for a while, so an older one only
@@ -283,10 +293,24 @@ mod tests {
     #[test]
     fn each_certificate_warns_once_per_step_and_again_after_renewal() {
         let mut l = Live::default();
-        let mut at = |day: i64, exp_day: i64| l.check_cert(day * DAY_MS, Some(exp_day * DAY_MS), 14).map(|w| w.level);
+        let mut at = |day: i64, exp_day: i64| l.check_cert(day * DAY_MS, exp_day * DAY_MS, 14).map(|w| w.level);
         assert_eq!([at(0, 20), at(6, 20), at(7, 20), at(13, 20), at(14, 20)], [None, Some(14), None, Some(7), None]);
         assert_eq!([at(15, 110), at(15, 20), at(16, 110)], [None, None, None], "renewed, old one still served sometimes");
         assert_eq!([at(96, 110), at(97, 110)], [Some(14), None], "the next certificate gets its own warnings");
+    }
+
+    #[test]
+    fn the_first_certificate_to_expire_counts_and_an_outage_is_not_said_twice() {
+        let cert = |host: &str, day: i64| Cert { host: host.into(), expires_at: day * DAY_MS, issuer: String::new(), names: vec![] };
+        let with = |ok: bool, certs: Vec<Cert>| CheckResult { certs, ..if ok { CheckResult::up(std::time::Duration::ZERO, "") } else { bad() } };
+        let mut l = Live::default();
+        let done = l.apply(0, &with(true, vec![cert("a", 90), cert("b", 5)]), 0, false, 14);
+        assert_eq!((done.cert.map(|w| w.expires_at), l.cert_expires_at, l.certs.len()), (Some(5 * DAY_MS), Some(5 * DAY_MS), 2));
+        assert_eq!(l.apply(6 * DAY_MS, &with(false, vec![cert("b", 5)]), 0, false, 14), Applied { status: DOWN, change: Some(Change::Down), cert: None });
+        l.apply(6 * DAY_MS, &bad(), 0, false, 14);
+        assert_eq!(l.certs.len(), 1, "still shown while nothing answers");
+        l.apply(7 * DAY_MS, &with(true, vec![]), 0, false, 14);
+        assert_eq!((l.cert_expires_at, l.certs.len()), (None, 0), "gone when the address has none anymore");
     }
 
     #[test]

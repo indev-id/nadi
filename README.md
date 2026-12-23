@@ -47,7 +47,8 @@ the moment something breaks, and keeps your users informed on a status page.
 
 | | |
 | --- | --- |
-| **Websites and APIs** | Any HTTP request with headers, body and sign-in. Warns before a certificate expires |
+| **Websites and APIs** | Any HTTP request with headers, body and sign-in |
+| **SSL certificates** | Of websites, redirects, mail servers and any other port. Warns before they expire |
 | **Text on a page** | A page must contain a text, or must not |
 | **Ports** | Databases, caches, mail servers and everything else that listens on TCP |
 | **Hosts** | Ping |

@@ -30,8 +30,10 @@ jobs:
         run: |
           cargo build --locked
           python3 tests/alerts.py & alerts=$!
+          python3 tests/certificates.py & certificates=$!
           python3 tests/live.py
           wait $alerts
+          wait $certificates
       - name: Check UI modules parse
         run: for f in web/*.js; do cp "$f" "$RUNNER_TEMP/m.mjs"; node --check "$RUNNER_TEMP/m.mjs"; done
       - run: sh -n install.sh

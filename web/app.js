@@ -738,6 +738,7 @@ async function viewDashboard({ root }) {
 const KIND_META = {
   http: ['HTTP', 'globe', 'Requests a URL and checks the status code and response time.'],
   keyword: ['Keyword', 'search', 'Requests a page and checks that it contains, or lacks, some text.'],
+  tls: ['SSL', 'lock', 'Watches the SSL certificate of a website, mail server or any other port, and warns before it expires.'],
   tcp: ['TCP', 'link', 'Opens a connection to a host and port. Good for databases and caches.'],
   ping: ['Ping', 'heart', 'Sends an ICMP echo to a host.'],
   dns: ['DNS', 'server', 'Resolves a record and can compare the answer.'],
@@ -881,7 +882,7 @@ async function viewMonitor({ root, params }) {
     }
   };
   const draw = () => {
-    const m = d.monitor, s = st(d.status), l = d.live, stx = d.stats, web = m.kind === 'http' || m.kind === 'keyword';
+    const m = d.monitor, s = st(d.status), l = d.live, stx = d.stats, web = m.kind === 'http' || m.kind === 'keyword', troubled = ['down', 'pending'].includes(s.key);
     const certDays = l.cert_expires_at ? Math.floor((l.cert_expires_at - Date.now()) / 86400000) : null;
     const forLabel = { 0: 'Down for', 1: 'Up for', [-2]: 'Paused for' }[d.status] || `${s.label} for`;
     const fact = (k, v, note = '', cls = '') => html`<div><dt>${k}</dt><dd class="${cls}">${v}${note ? html`<small title="${note}">${note}</small>` : ''}</dd></div>`;
@@ -893,16 +894,20 @@ async function viewMonitor({ root, params }) {
       <header class="ph"><h1>${m.name}</h1>
           <div class="lede"><span class="st ${s.key}"><span class="dot live ${s.key}"></span>${s.label}</span>
           ${web ? html`<a href="${m.target}" target="_blank" rel="noopener">${bare(m.target)}</a>` : m.kind === 'push' ? '' : html`<span>${m.target}</span>`}
-          <span>${m.kind === 'push' ? `Expects a heartbeat every ${intervalLabel(m.interval_s)}` : `${KIND_META[m.kind][0]} check every ${intervalLabel(m.interval_s)}`}</span></div></header>
+          <span>${m.kind === 'push' ? `Expects a heartbeat every ${intervalLabel(m.interval_s)}` : `${KIND_META[m.kind][0]} check every ${intervalLabel(m.interval_s)}`}</span></div>${troubled && l.message ? html`<p class="why">${l.message}</p>` : ''}</header>
       <dl class="facts">
-        ${fact(forLabel, dur(Date.now() - sinceOf(l, d.status)), l.message || '')}
+        ${fact(forLabel, dur(Date.now() - sinceOf(l, d.status)), troubled || m.kind === 'tls' ? '' : l.message || '')}
         ${m.kind === 'push' ? fact('Last heartbeat', l.last_check ? ago(l.last_check) : '—') : fact('Response, 24h', ms(stx.avg_latency_24h), stx.min_latency_24h != null ? `${Math.round(stx.min_latency_24h)} to ${ms(stx.max_latency_24h)}` : '')}
         ${[['Uptime, 24h', stx.uptime_24h], ['7 days', stx.uptime_7d], ['30 days', stx.uptime_30d], ['90 days', stx.uptime_90d]].map(([k, v]) => fact(k, pct(v), '', quietUptime(v)))}
-        ${certDays != null ? fact('Certificate', certDays < 0 ? 'Expired' : plural(certDays, 'day'), `${certDays < 0 ? 'on' : 'until'} ${dateOnly(l.cert_expires_at)}`, certDays < 7 ? 'bad' : certDays < 21 ? 'warn' : '') : ''}
+        ${certDays != null ? fact('SSL certificate', certDays < 0 ? 'Expired' : plural(certDays, 'day'), `${certDays < 0 ? 'on' : 'until'} ${dateOnly(l.cert_expires_at)}`, certDays < 7 ? 'bad' : certDays < 21 ? 'warn' : '') : ''}
       </dl>
       ${m.kind === 'push' && d.push_url ? html`${secHead('Heartbeat URL', `Call it every ${intervalLabel(m.interval_s)}. nadi alerts when the calls stop.`)}
         ${codeBlock(`# at the end of your job\ncurl -fsS -m 10 --retry 3 "${d.push_url}"\n\n# report a failure yourself\ncurl -fsS "${d.push_url}?status=down&msg=disk+full"`, 'bash', { title: 'Shell', copyText: `curl -fsS -m 10 --retry 3 "${d.push_url}"` })}` : ''}
       ${m.kind === 'push' ? '' : html`${secHead('Response time', '', seg('range', RANGES, String(range)))}<div id="chart">${chart ? '' : loading()}</div>`}
+      ${l.certs?.length ? html`${secHead('SSL certificate', l.certs.length > 1 ? 'nadi watches every address on the way to the last one.' : '')}
+        <ul class="events certs">${l.certs.map((x) => { const n = Math.floor((x.expires_at - Date.now()) / 86400000), k = n < 7 ? 'bad' : n < 21 ? 'warn' : ''; return html`<li><span class="dot ${{ bad: 'down', warn: 'pending' }[k] || 'up'}"></span>
+          <div class="m"><b>${x.host}</b><span>Issued by ${x.issuer}</span><span>Valid for ${x.names.slice(0, 4).join(', ')}${x.names.length > 4 ? ` and ${x.names.length - 4} more` : ''}</span></div>
+          <span class="t"><em class="${k}">${x.expires_at < Date.now() ? 'Expired' : n < 1 ? 'Expires today' : `${plural(n, 'day')} left`}</em>${dateOnly(x.expires_at)}</span></li>`; })}</ul>` : ''}
       ${secHead('Latest checks', l.last_check ? `Last one ${ago(l.last_check)}` : '')}${pulse(l.recent, 90)}
       ${secHead('Last 90 days')}${dayBars(d.daily)}<div class="axis"><span>90 days ago</span><span>Today</span></div>
       <div class="cols">
@@ -986,6 +991,9 @@ async function viewMonitorForm({ root, params, query }) {
       ${block('What to check', html`<span id="kdesc"></span>`, html`
         <div class="seg" role="radiogroup" aria-label="Type">${Object.entries(KIND_META).map(([k, [label, ico]]) => html`<label><input type="radio" name="kind" value="${k}" ${raw(k === m.kind ? 'checked' : '')}><span>${ic(ico)}${label}</span></label>`)}</div>
         <div ${show('http keyword')}>${field('URL', html`<input type="url" name="target" value="${['http', 'keyword'].includes(m.kind) ? m.target : ''}" placeholder="https://example.com/health" class="code" required>`)}</div>
+        <div ${show('tls')} class="grid2">
+          ${field('Host, and port if it is not 443', html`<input type="text" name="target" value="${m.kind === 'tls' ? m.target : ''}" placeholder="mail.example.com:465" class="code" required>`)}
+          ${field('SSL starts', html`<select name="cfg.starttls">${options([['auto', 'Automatically, from the port'], ['none', 'Right away'], ['smtp', 'After STARTTLS, SMTP'], ['imap', 'After STARTTLS, IMAP'], ['pop3', 'After STLS, POP3'], ['postgres', 'After SSLRequest, PostgreSQL']], c.starttls || 'auto')}</select>`)}</div>
         <div ${show('tcp')}>${field('Host and port', html`<input type="text" name="target" value="${m.kind === 'tcp' ? m.target : ''}" placeholder="db.internal:5432" class="code" required>`)}</div>
         <div ${show('ping dns')}>${field('Hostname or IP', html`<input type="text" name="target" value="${['ping', 'dns'].includes(m.kind) ? m.target : ''}" placeholder="example.com" class="code" required>`)}</div>
         <div ${show('keyword')} class="stack">
@@ -1003,7 +1011,7 @@ async function viewMonitorForm({ root, params, query }) {
       ${block('Schedule', 'nadi checks again quickly before it alerts anyone.', html`<div class="grid3">
           ${field('Every', html`<select name="interval_s">${options(intervals.sort((a, b) => a - b).map((s) => [s, long(s)]), m.interval_s)}</select>`)}
           ${field('Alert after', html`<select name="retries">${options([0, 1, 2, 3, 5, ...([0, 1, 2, 3, 5].includes(m.retries) ? [] : [m.retries])].map((r) => [r, r === 0 ? 'The first failure' : `${r + 1} failures in a row`]), m.retries)}</select>`)}
-          <div ${show('http keyword tcp ping dns')}>${field('Timeout, seconds', html`<input type="number" name="timeout_s" value="${m.timeout_s}" min="1" max="120">`)}</div>
+          <div ${show('http keyword tls tcp ping dns')}>${field('Timeout, seconds', html`<input type="number" name="timeout_s" value="${m.timeout_s}" min="1" max="120">`)}</div>
           <div ${show('push')}>${field('Grace period, seconds', html`<input type="number" name="cfg.grace_s" value="${c.grace_s ?? ''}" placeholder="${Math.round(m.interval_s / 2)}" min="5">`)}</div></div>`)}
       <div ${show('http keyword')}>${block('Request', 'Sent with every check.', html`
           <div class="grid2">
@@ -1011,10 +1019,12 @@ async function viewMonitorForm({ root, params, query }) {
             ${field('Healthy status codes', html`<input type="text" name="cfg.expected_status" value="${c.expected_status || '200-299'}" class="code">`, 'Ranges and lists work: 200-299, 301, 4xx')}</div>
           ${field('Headers', codeEditor('cfg.headers', headerLines(c.headers), { lang: 'headers', label: 'Headers', placeholder: 'Authorization: Bearer …\nX-Env: production' }))}
           ${field('Body', codeEditor('cfg.body', c.body || '', { label: 'Body', placeholder: '{ "ping": true }' }))}
-          <details class="adv" ${raw(c.auth_user || c.ignore_tls || c.follow_redirects === false ? 'open' : '')}><summary>${ic('chevron')}Sign-in, redirects and TLS</summary><div class="body">
+          <details class="adv" ${raw(c.auth_user || c.follow_redirects === false ? 'open' : '')}><summary>${ic('chevron')}Sign-in and redirects</summary><div class="body">
             <div class="grid2">${field('Basic auth user', html`<input type="text" name="cfg.auth_user" value="${c.auth_user || ''}">`)}${field('Basic auth password', passwordInput(`name="cfg.auth_pass" value="${esc(c.auth_pass || '')}" autocomplete="new-password"`))}</div>
-            <div class="grid2">${toggle('cfg.follow_redirects', c.follow_redirects !== false, 'Follow redirects')}${toggle('cfg.ignore_tls', c.ignore_tls, 'Accept invalid certificates', 'For self-signed certificates.')}</div>
-            <div class="grid2">${field('Warn before the certificate expires', html`<input type="number" name="cfg.cert_expiry_days" value="${c.cert_expiry_days ?? 14}" min="0" max="90">`, 'In days. 0 turns it off.')}</div></div></details>`)}</div>
+            <div class="grid2">${toggle('cfg.follow_redirects', c.follow_redirects !== false, 'Follow redirects')}</div></div></details>`)}</div>
+      <div ${show('http keyword tls')}>${block('SSL certificate', html`<span ${show('http keyword')}>Checked with every request to an https address, also when it redirects to another one.</span><span ${show('tls')}>Down when it has expired, isn't trusted or belongs to another address.</span>`, html`<div class="grid2">
+          ${field('Warn before it expires', html`<input type="number" name="cfg.cert_expiry_days" value="${c.cert_expiry_days ?? 14}" min="0" max="90">`, 'Days before, and again at 7, 3 and 1. 0 turns it off.')}
+          ${toggle('cfg.ignore_tls', c.ignore_tls, "Accept one that browsers don't trust", 'For certificates that you signed yourself.')}</div>`)}</div>
       ${block('Notifications', 'Who hears about it.', channels.length ? html`<div class="checklist">${channels.map((x) => html`<label><input type="checkbox" name="channel_ids" data-multi value="${x.channel.id}" ${raw(m.channel_ids.includes(x.channel.id) ? 'checked' : '')}><span>${x.channel.name}</span><small>${KINDS[x.channel.kind]?.name || x.channel.kind}${x.channel.enabled ? '' : ', off'}</small></label>`)}</div>`
         : html`<div class="note">${ic('bell')}<span>No channels yet. <a href="/integrations"><b>Add Slack, a webhook or email</b></a> to get alerts.</span></div>`)}
       <div class="sticky-actions"><div id="result" class="result" role="status"></div><button type="button" class="btn" id="test">Test now</button><button class="btn primary">${editing ? 'Save changes' : 'Create monitor'}</button></div>
@@ -1032,7 +1042,14 @@ async function viewMonitorForm({ root, params, query }) {
     $('#test', root).hidden = kind === 'push';
   };
   sync();
-  form.addEventListener('change', (e) => { if (e.target.name === 'kind') sync(); });
+  let paced = editing; // a certificate changes slowly, so once an hour is plenty unless the user chose something
+  form.addEventListener('change', (e) => {
+    if (e.target.name === 'interval_s') paced = true;
+    if (e.target.name !== 'kind') return;
+    sync();
+    const every = form.elements.interval_s, want = e.target.value === 'tls' ? '3600' : '60';
+    if (!paced && every.value !== want) { every.value = want; every.dispatchEvent(new Event('change')); }
+  });
   // Suggest a name from the target until the user types one.
   const nameEl = form.elements.name;
   let named = !!nameEl.value;

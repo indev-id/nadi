@@ -59,6 +59,7 @@ Only an address is required. The fields are those of the [API](api.md#monitors),
 [
   { "name": "Website", "url": "https://example.com" },
   { "name": "Database", "type": "tcp", "url": "db.example.com:5432", "group": "Production", "interval": 30 },
+  { "name": "Mail certificate", "type": "ssl", "url": "mail.example.com:465" },
   { "name": "Nightly backup", "type": "heartbeat", "interval": 86400 }
 ]
 ```

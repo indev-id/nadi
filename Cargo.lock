@@ -1398,10 +1398,12 @@ dependencies = [
  "sha2",
  "surge-ping",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots",
  "x509-parser",
 ]
 

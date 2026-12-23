@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-pub const MONITOR_KINDS: &[&str] = &["http", "keyword", "tcp", "ping", "dns", "push"];
+pub const MONITOR_KINDS: &[&str] = &["http", "keyword", "tls", "tcp", "ping", "dns", "push"];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Monitor {
@@ -178,6 +178,18 @@ impl MonitorInput {
                 reqwest::Url::parse(&self.target).map_err(|_| AppError::bad("That URL doesn't look valid"))?;
                 if self.kind == "keyword" && self.config.get("keyword").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
                     return Err(AppError::bad("Keyword is required"));
+                }
+            }
+            "tls" => {
+                // People paste the address of the website.
+                if let Some(rest) = self.target.strip_prefix("https://") {
+                    self.target = rest.split(['/', '?', '#']).next().unwrap_or_default().to_string();
+                }
+                if crate::engine::tls::address(&self.target).is_none() {
+                    return Err(AppError::bad("Enter a host, or host:port for another port than 443"));
+                }
+                if self.config["starttls"].as_str().is_some_and(|s| !crate::engine::tls::UPGRADES.contains(&s)) {
+                    return Err(AppError::bad(format!("starttls must be one of {}", crate::engine::tls::UPGRADES.join(", "))));
                 }
             }
             "tcp" => {

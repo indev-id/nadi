@@ -3,6 +3,7 @@
 
 pub mod checks;
 pub mod state;
+pub mod tls;
 
 use crate::app::*;
 use crate::error::AppError;
@@ -24,7 +25,7 @@ use tokio::sync::{mpsc, oneshot};
 /// its recovery, and editing a monitor at the wrong moment can't lose an alert.
 pub enum ChangeOp {
     Status { monitor: Arc<Monitor>, at: i64, change: Change, message: String },
-    Cert { monitor: Arc<Monitor>, warning: CertWarning },
+    Cert { monitor: Arc<Monitor>, warning: CertWarning, cert: tls::Cert },
     /// Look for outages nobody reacted to. Handled here, so a reminder can't overtake the recovery.
     Remind,
     Flush(oneshot::Sender<()>),
@@ -245,8 +246,8 @@ pub async fn process_result(app: &AppState, m: &Arc<Monitor>, res: CheckResult, 
         }
         done
     };
-    if let Some(warning) = done.cert {
-        let _ = app.changes.send(ChangeOp::Cert { monitor: m.clone(), warning });
+    if let (Some(warning), Some(cert)) = (done.cert, tls::soonest(&res.certs)) {
+        let _ = app.changes.send(ChangeOp::Cert { monitor: m.clone(), warning, cert: cert.clone() });
     }
     app.emit(json!({ "type": "beat", "id": m.id, "s": done.status, "l": res.latency_ms, "t": now, "msg": res.message }));
     let _ = app.writer.send(WriteOp::Beat { monitor_id: m.id, ts: now, status: done.status, latency_ms: res.latency_ms, message: res.message }).await;
@@ -258,7 +259,7 @@ pub async fn change_loop(app: AppState, mut rx: mpsc::UnboundedReceiver<ChangeOp
     while let Some(op) = rx.recv().await {
         match op {
             ChangeOp::Status { monitor, at, change, message } => on_change(&app, &monitor, at, change, message).await,
-            ChangeOp::Cert { monitor, warning } => on_cert(&app, &monitor, warning).await,
+            ChangeOp::Cert { monitor, warning, cert } => on_cert(&app, &monitor, warning, cert).await,
             ChangeOp::Remind => remind(&app).await,
             ChangeOp::Flush(done) => {
                 let _ = done.send(());
@@ -267,7 +268,7 @@ pub async fn change_loop(app: AppState, mut rx: mpsc::UnboundedReceiver<ChangeOp
     }
 }
 
-async fn on_cert(app: &AppState, m: &Monitor, w: CertWarning) {
+async fn on_cert(app: &AppState, m: &Monitor, w: CertWarning, cert: tls::Cert) {
     let id = m.id;
     let saved = app
         .db
@@ -288,8 +289,8 @@ async fn on_cert(app: &AppState, m: &Monitor, w: CertWarning) {
     };
     let alert = Alert::new(
         "monitor.cert_expiring",
-        format!("TLS certificate for {} {when}", m.name),
-        format!("{}: certificate valid until {}", m.target, crate::util::fmt_date(w.expires_at)),
+        format!("SSL certificate for {} {when}", m.name),
+        format!("The certificate of {} is valid until {}. It was issued by {}.", cert.host, crate::util::fmt_date(w.expires_at), cert.issuer),
         "warning",
     )
     .monitor(m.summary())

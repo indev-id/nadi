@@ -63,7 +63,7 @@ curl -H "Authorization: Bearer $NADI_TOKEN" -H "Content-Type: application/json" 
 | Field | |
 | --- | --- |
 | `name`, `target` | Text. `target` is a URL, `host:port`, host or name |
-| `kind` | `http`, `keyword`, `tcp`, `ping`, `dns` or `push` |
+| `kind` | `http`, `keyword`, `tls`, `tcp`, `ping`, `dns` or `push` |
 | `interval_s`, `timeout_s` | Seconds: 10 to 86400, and 1 to 120 |
 | `retries` | Failures to allow before it's down: 0 to 10 |
 | `group_name` | A new name makes a new group |
@@ -74,6 +74,7 @@ curl -H "Authorization: Bearer $NADI_TOKEN" -H "Content-Type: application/json" 
 | --- | --- |
 | `http` | `method`, `headers`, `body`, `expected_status`, `follow_redirects`, `ignore_tls`, `auth_user`, `auth_pass`, `cert_expiry_days` |
 | `keyword` | The same, and `keyword`, `keyword_case_insensitive`, `keyword_invert` |
+| `tls` | `starttls` (`auto`, `none`, `smtp`, `imap`, `pop3`, `postgres`), `ignore_tls`, `cert_expiry_days` |
 | `dns` | `record_type`, `resolver`, `expected` |
 | `push` | `grace_s` |
 

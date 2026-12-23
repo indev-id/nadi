@@ -7,6 +7,9 @@
   until you turn it on under **Notifications**
 - Write the message of a webhook yourself, as JSON, form fields or text, to reach WhatsApp gateways, SMS, LINE and
   other services. New event: `monitor.reminder`
+- Watch the SSL certificate of a mail server, a database or any other port with the new **SSL** monitor
+- When an address redirects, watch the certificate of every address on the way
+- Say in plain words what is wrong with a certificate, and show who issued it, for which names and until when
 
 ## 0.1.0
 

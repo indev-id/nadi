@@ -9,7 +9,7 @@ Add a channel under **Notifications**, and press **Send test** to see that it ar
 | --- | --- |
 | `monitor.down`, `monitor.up` | A monitor broke, or works again |
 | `monitor.reminder` | It is still broken, and [nobody has reacted](#when-nobody-reacts). Off until you turn it on |
-| `monitor.cert_expiring` | A certificate expires soon |
+| `monitor.cert_expiring` | An SSL certificate expires soon |
 | `incident.created`, `incident.updated`, `incident.resolved` | Someone wrote or updated an [incident](incidents.md) and chose to notify |
 | `maintenance.scheduled`, `maintenance.started`, `maintenance.completed` | [Maintenance](incidents.md#maintenance) with **Send notifications** on |
 

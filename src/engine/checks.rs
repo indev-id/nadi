@@ -1,28 +1,33 @@
-//! Probe implementations: HTTP(S) + keyword + TLS expiry, TCP, ICMP ping, DNS.
+//! Probe implementations: HTTP(S) + keyword, SSL certificates, TCP, ICMP ping, DNS.
 
+use super::tls::{self, Cert, Watcher};
 use crate::models::Monitor;
+use crate::util::fmt_date;
 use hickory_resolver::config::{NameServerConfig, ResolverConfig, CLOUDFLARE};
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::RecordType;
 use hickory_resolver::TokioResolver;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio_rustls::rustls::ClientConfig;
 
 #[derive(Debug, Clone)]
 pub struct CheckResult {
     pub ok: bool,
     pub latency_ms: Option<i64>,
     pub message: String,
-    pub cert_expires_at: Option<i64>,
+    /// Every certificate on the way, so also those of redirects.
+    pub certs: Vec<Cert>,
 }
 
 impl CheckResult {
     pub fn up(latency: Duration, message: impl Into<String>) -> Self {
-        CheckResult { ok: true, latency_ms: Some(latency.as_millis() as i64), message: message.into(), cert_expires_at: None }
+        CheckResult { ok: true, latency_ms: Some(latency.as_millis() as i64), message: message.into(), certs: vec![] }
     }
     pub fn down(message: impl Into<String>) -> Self {
-        CheckResult { ok: false, latency_ms: None, message: message.into(), cert_expires_at: None }
+        CheckResult { ok: false, latency_ms: None, message: message.into(), certs: vec![] }
     }
     fn with_latency(mut self, latency: Duration) -> Self {
         self.latency_ms = Some(latency.as_millis() as i64);
@@ -32,21 +37,24 @@ impl CheckResult {
 
 pub struct Checker {
     http: Option<reqwest::Client>,
+    tls: Option<(Arc<ClientConfig>, Arc<Watcher>)>,
     resolver: Option<TokioResolver>,
 }
 
 impl Checker {
     pub fn new(m: &Monitor) -> Self {
         let timeout = Duration::from_secs(m.timeout_s.max(1) as u64);
-        let http = matches!(m.kind.as_str(), "http" | "keyword").then(|| {
+        let tls = matches!(m.kind.as_str(), "http" | "keyword" | "tls").then(|| tls::config(m.cfg_bool("ignore_tls", false))).flatten();
+        let http = tls.as_ref().filter(|_| m.kind != "tls").and_then(|(config, _)| {
+            let mut config = config.clone();
+            config.alpn_protocols = vec!["h2".into(), "http/1.1".into()];
             let follow = m.cfg_bool("follow_redirects", true);
             reqwest::Client::builder()
                 .timeout(timeout)
                 .connect_timeout(timeout)
                 .user_agent(concat!("nadi/", env!("CARGO_PKG_VERSION"), " (+uptime monitor)"))
                 .redirect(if follow { reqwest::redirect::Policy::limited(10) } else { reqwest::redirect::Policy::none() })
-                .danger_accept_invalid_certs(m.cfg_bool("ignore_tls", false))
-                .tls_info(true)
+                .use_preconfigured_tls(config)
                 .pool_max_idle_per_host(0)
                 .build()
                 .ok()
@@ -63,7 +71,7 @@ impl Checker {
             opts.cache_size = 0;
             builder.build().ok()
         });
-        Checker { http: http.flatten(), resolver: resolver.flatten() }
+        Checker { http, tls: tls.map(|(c, w)| (Arc::new(c), w)), resolver: resolver.flatten() }
     }
 
     pub async fn check(&self, m: &Monitor) -> CheckResult {
@@ -71,12 +79,35 @@ impl Checker {
             return crate::demo::check(m);
         }
         let timeout = Duration::from_secs(m.timeout_s.max(1) as u64);
-        match m.kind.as_str() {
+        let mut res = match m.kind.as_str() {
             "http" | "keyword" => self.check_http(m).await,
+            "tls" => self.check_tls(m, timeout).await,
             "tcp" => check_tcp(&m.target, timeout).await,
             "ping" => check_ping(&m.target, timeout).await,
             "dns" => self.check_dns(m).await,
             other => CheckResult::down(format!("unsupported monitor type {other}")),
+        };
+        if let Some((_, watcher)) = &self.tls {
+            let seen = watcher.take();
+            if let (false, Some(problem)) = (res.ok, seen.problem) {
+                res.message = problem;
+            }
+            res.certs = seen.certs;
+        }
+        res
+    }
+
+    async fn check_tls(&self, m: &Monitor, timeout: Duration) -> CheckResult {
+        let Some((config, watcher)) = &self.tls else { return CheckResult::down("SSL is unavailable") };
+        let took = match tls::connect(config, &m.target, m.cfg_str("starttls"), timeout).await {
+            Ok(took) => took,
+            Err(e) => return CheckResult::down(e),
+        };
+        match watcher.expiry() {
+            // Also for a certificate that isn't trusted, because its end is what this monitor is for.
+            Some(at) if at <= crate::util::now_ms() => CheckResult::down(format!("The SSL certificate expired on {}", fmt_date(at))).with_latency(took),
+            Some(at) => CheckResult::up(took, format!("Valid until {}", fmt_date(at))),
+            None => CheckResult::down("The SSL certificate can't be read").with_latency(took),
         }
     }
 
@@ -103,18 +134,13 @@ impl Checker {
         };
         let mut latency = started.elapsed();
         let code = resp.status().as_u16();
-        let cert_expires_at = resp
-            .extensions()
-            .get::<reqwest::tls::TlsInfo>()
-            .and_then(|i| i.peer_certificate())
-            .and_then(cert_not_after);
 
         // The API also takes a plain number.
         let expected = match m.config.get("expected_status") {
             Some(serde_json::Value::Number(n)) => n.to_string(),
             _ => m.cfg_str("expected_status").unwrap_or("200-299").to_string(),
         };
-        let mut result = if !status_matches(&expected, code) {
+        if !status_matches(&expected, code) {
             CheckResult::down(format!("HTTP {code} (expected {expected})")).with_latency(latency)
         } else if m.kind == "keyword" {
             let keyword = m.cfg_str("keyword").unwrap_or("");
@@ -136,9 +162,7 @@ impl Checker {
             }
         } else {
             CheckResult::up(latency, format!("HTTP {code}"))
-        };
-        result.cert_expires_at = cert_expires_at;
-        result
+        }
     }
 
     async fn check_dns(&self, m: &Monitor) -> CheckResult {
@@ -281,11 +305,6 @@ fn parse_headers(v: Option<&serde_json::Value>) -> HeaderMap {
     map
 }
 
-fn cert_not_after(der: &[u8]) -> Option<i64> {
-    let (_, cert) = x509_parser::parse_x509_certificate(der).ok()?;
-    Some(cert.validity().not_after.timestamp() * 1000)
-}
-
 pub fn root_cause(e: &(dyn std::error::Error + 'static)) -> String {
     let mut cur: &(dyn std::error::Error + 'static) = e;
     while let Some(next) = cur.source() {
@@ -297,6 +316,8 @@ pub fn root_cause(e: &(dyn std::error::Error + 'static)) -> String {
 fn describe_reqwest(e: &reqwest::Error, timeout_s: i64) -> String {
     if e.is_timeout() {
         format!("Timed out after {timeout_s}s")
+    } else if let Some(problem) = tls::describe(e) {
+        problem
     } else if e.is_connect() {
         format!("Connection failed: {}", root_cause(e))
     } else if e.is_redirect() {
