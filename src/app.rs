@@ -51,6 +51,11 @@ pub struct Settings {
     /// Where public status pages are reached — used in subscriber emails and share links.
     pub public_url: String,
     pub auto_incidents: bool,
+    /// Repeat the alert of an outage every so many minutes until someone acknowledges it. 0 is off.
+    pub remind_every_min: i64,
+    /// After so many minutes without a reaction, also alert `escalate_channels`. 0 is off.
+    pub escalate_after_min: i64,
+    pub escalate_channels: Vec<i64>,
     pub retention_days: i64,
     pub smtp_host: String,
     pub smtp_port: u16,
@@ -74,6 +79,9 @@ impl Default for Settings {
             base_url: String::new(),
             public_url: String::new(),
             auto_incidents: true,
+            remind_every_min: 0,
+            escalate_after_min: 0,
+            escalate_channels: vec![],
             retention_days: 30,
             smtp_host: String::new(),
             smtp_port: 587,

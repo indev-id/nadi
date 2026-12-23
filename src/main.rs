@@ -188,6 +188,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     });
 
     tokio::spawn(engine::writer_loop(app.clone(), writer_rx));
+    // First what was still waiting, then the news.
+    notify::resume(&app).await;
     tokio::spawn(engine::change_loop(app.clone(), changes_rx));
     engine::start(&app).await?;
     tokio::spawn(engine::background_loops(app.clone()));

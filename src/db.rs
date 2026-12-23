@@ -291,6 +291,20 @@ UPDATE incident_updates SET internal=1 WHERE body LIKE 'Acknowledged by %' OR (c
 UPDATE notification_log SET error='Could not connect' WHERE error LIKE '%for url (%';
 CREATE INDEX incidents_auto ON incidents(monitor_id) WHERE source='auto';
 "#,
+    // v6 — alerts on their way out survive a restart. Reminders and the second channel for outages nobody reacts to.
+    r#"
+CREATE TABLE outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  alert TEXT NOT NULL,
+  only_to TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX outbox_channel ON outbox(channel_id);
+ALTER TABLE incidents ADD COLUMN reminded_at INTEGER;
+ALTER TABLE incidents ADD COLUMN escalated_to TEXT;
+CREATE INDEX incidents_open ON incidents(id) WHERE status!='resolved';
+"#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

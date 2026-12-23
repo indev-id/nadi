@@ -60,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/subscribers/{id}", axum::routing::delete(pages::delete_subscriber))
         .route("/api/channels", get(channels::list).post(channels::create))
         .route("/api/channels/test", post(channels::test_unsaved))
+        .route("/api/channels/reminders", put(channels::set_reminders))
         .route("/api/channels/{id}", put(channels::update).delete(channels::delete))
         .route("/api/channels/{id}/test", post(channels::test_saved))
         .route("/api/channels/{id}/log", get(channels::log))
@@ -151,6 +152,8 @@ fn merge_settings(now: &Settings, patch: serde_json::Map<String, Value>) -> ApiR
         s.smtp_pass.clone_from(&now.smtp_pass);
     }
     s.retention_days = s.retention_days.clamp(1, 3650);
+    s.remind_every_min = s.remind_every_min.clamp(0, 1440);
+    s.escalate_after_min = s.escalate_after_min.clamp(0, 1440);
     for u in [&s.base_url, &s.public_url] {
         if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) {
             return Err(AppError::bad("URLs must start with http:// or https://"));

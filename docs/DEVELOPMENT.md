@@ -66,7 +66,8 @@ To try split listeners locally:
 
 ```sh
 cargo test                                      # rules and storage
-cargo build && python3 tests/live.py            # a real server: secrets, alerts, restarts, abuse (40 s)
+cargo build && python3 tests/live.py            # a real server: secrets, pages, restarts, abuse (1 min)
+python3 tests/alerts.py                        # reminders, own messages, nothing lost in a crash (1 min)
 cargo clippy --all-targets -- -D warnings
 for f in web/*.js; do cp "$f" "/tmp/$(basename "$f" .js).mjs"; node --check "/tmp/$(basename "$f" .js).mjs"; done
 ```

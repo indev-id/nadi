@@ -185,6 +185,9 @@ fn seed(c: &Connection) -> Result<(), crate::error::AppError> {
         // Makes email subscriptions available; sending is simulated.
         smtp_host: "smtp.acme.test".into(),
         smtp_from: "Acme Status <status@acme.test>".into(),
+        remind_every_min: 30,
+        escalate_after_min: 60,
+        escalate_channels: vec![6],
         ..Default::default()
     };
     c.execute("INSERT INTO settings(key,value) VALUES('app',?)", [serde_json::to_string(&settings)?])?;

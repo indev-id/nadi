@@ -191,6 +191,14 @@ export const codeBlock = (code, lang = 'bash', { title = '', copyText = code } =
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-cp]'); if (b) copy(b.dataset.cp); });
 
 // ---------------------------------------------------------------- code editor
+/** `{{placeholders}}` become numbers while the JSON around them is checked or formatted. */
+const HOLE = /\{\{\s*[\w.]+\s*\}\}/g;
+const unhole = (s) => s.replace(HOLE, '0');
+function formatWithHoles(src) {
+  const kept = [];
+  const out = formatJson(src.replace(HOLE, (h) => `77${1e9 + kept.push(h) - 1}77`));
+  return out.replace(/77(1\d{9})77/g, (all, n) => kept[n - 1e9] ?? all);
+}
 /** Re-indent JSON without re-encoding it, so big numbers and escapes survive exactly as typed. */
 export function formatJson(src) {
   JSON.parse(src);
@@ -211,11 +219,12 @@ export function formatHeaders(src) {
   if (src.trim().startsWith('{')) return Object.entries(JSON.parse(src)).map(([k, v]) => `${k}: ${v}`).join('\n');
   return src.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(':'); return i < 1 ? l : `${l.slice(0, i).trim()}: ${l.slice(i + 1).trim()}`; }).join('\n');
 }
-const detect = (s) => { const c = s.trimStart()[0]; return c === '{' || c === '[' ? 'json' : c === '<' ? 'xml' : 'text'; };
+const detect = (s) => { const c = s.trimStart()[0]; return /^\s*\{\{/.test(s) ? 'text' : c === '{' || c === '[' ? 'json' : c === '<' ? 'xml' : 'text'; };
 const LANG = { json: 'JSON', xml: 'XML', text: 'Plain text', headers: 'One per line' };
 function check(src, lang) {
   if (!src.trim()) return null;
   if (lang === 'json') {
+    src = unhole(src);
     try { JSON.parse(src); return { ok: true, msg: 'Valid JSON' }; } catch (e) {
       const pos = /position (\d+)/.exec(e.message), line = /line (\d+)/.exec(e.message)?.[1] || (pos ? src.slice(0, +pos[1]).split('\n').length : src.split('\n').length);
       return { ok: false, line: +line, msg: `Invalid JSON on line ${line}` };
@@ -265,7 +274,7 @@ function mountCode(el) {
     leave = false;
   });
   fmt.addEventListener('click', () => {
-    let v; try { v = lang() === 'headers' ? formatHeaders(ta.value) : formatJson(ta.value); } catch { return toast(check(ta.value, lang())?.msg || 'Could not format this', 'err'); }
+    let v; try { v = lang() === 'headers' ? formatHeaders(ta.value) : formatWithHoles(ta.value); } catch { return toast(check(ta.value, lang())?.msg || 'Could not format this', 'err'); }
     if (v === ta.value) return;
     ta.focus(); ta.select(); insert(v); ta.setSelectionRange(0, 0);
   });

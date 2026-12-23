@@ -3,16 +3,18 @@
 pub mod channels;
 pub mod email;
 pub mod outside;
+pub mod template;
 
 use crate::app::AppState;
 use crate::brand::Brand;
 use crate::db::placeholders;
 use crate::error::AppError;
 use crate::models::{Channel, CHANNEL_COLS};
-use crate::util::now_ms;
+use crate::util::{now_ms, DAY_MS};
 use futures_util::StreamExt;
 use parking_lot::Mutex;
-use serde::Serialize;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,9 +22,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Alert {
-    /// monitor.down | monitor.up | monitor.cert_expiring | maintenance.scheduled | maintenance.started |
+    /// monitor.down | monitor.reminder | monitor.up | monitor.cert_expiring | maintenance.scheduled | maintenance.started |
     /// maintenance.completed | incident.created | incident.updated | incident.resolved | test
     pub event: String,
     pub title: String,
@@ -136,13 +138,21 @@ impl Fail {
     }
 }
 
+/// An alert for one channel. It is also stored until it is delivered or given up, so a restart can't lose it.
+struct Letter {
+    /// Its row in the outbox. None when the database could not be written: it still has to go out.
+    id: Option<i64>,
+    alert: Arc<Alert>,
+    only: Vec<String>,
+}
+
 type Batch = (Vec<Subscriber>, Arc<Alert>);
 
 /// Everything on its way out. Each channel has its own queue, so "down" always arrives before "up"
 /// and a slow or broken channel never holds up the others.
 #[derive(Default)]
 pub struct Outbox {
-    channels: Mutex<HashMap<i64, mpsc::Sender<Arc<Alert>>>>,
+    channels: Mutex<HashMap<i64, mpsc::Sender<Letter>>>,
     subscribers: Mutex<HashMap<&'static str, mpsc::UnboundedSender<Batch>>>,
     waiting: Arc<AtomicUsize>,
 }
@@ -159,21 +169,99 @@ impl Outbox {
 
 const RETRY_AFTER_S: [u64; 5] = [3, 15, 60, 180, 600];
 
-/// Queue an alert for these channels.
-pub fn send(app: &AppState, channel_ids: &[i64], alert: Alert) {
+/// Store an alert for these channels and queue it.
+pub async fn send(app: &AppState, channel_ids: &[i64], alert: Alert) {
+    if channel_ids.is_empty() {
+        return;
+    }
+    let (ids, now) = (channel_ids.to_vec(), now_ms());
+    let stored = match serde_json::to_string(&alert) {
+        Ok(json) => app.db.call(move |c| store(c, &ids, &json, now)).await,
+        Err(e) => Err(e.into()),
+    };
     let alert = Arc::new(alert);
-    let mut queues = app.outbox.channels.lock();
-    for id in channel_ids {
-        let queue = queues.entry(*id).or_insert_with(|| {
-            let (tx, rx) = mpsc::channel(500);
-            tokio::spawn(channel_worker(app.clone(), *id, rx));
-            tx
-        });
-        app.outbox.waiting.fetch_add(1, Ordering::Relaxed);
-        if queue.try_send(alert.clone()).is_err() {
-            app.outbox.waiting.fetch_sub(1, Ordering::Relaxed);
-            tracing::error!(channel = id, "too many alerts are waiting for this channel, dropped: {}", alert.title);
+    let letters = stored.map(|v| v.into_iter().map(|(channel, row)| (channel, Some(row))).collect::<Vec<_>>()).unwrap_or_else(|e| {
+        // People still need to hear about it.
+        tracing::error!("could not store \"{}\" before sending it: {e}", alert.title);
+        channel_ids.iter().map(|id| (*id, None)).collect()
+    });
+    for (channel, id) in letters {
+        enqueue(app, channel, Letter { id, alert: alert.clone(), only: vec![] });
+    }
+}
+
+/// One row for each channel that exists and is turned on.
+fn store(c: &mut Connection, channel_ids: &[i64], alert: &str, now: i64) -> Result<Vec<(i64, i64)>, AppError> {
+    let tx = c.transaction()?;
+    let mut out = Vec::with_capacity(channel_ids.len());
+    {
+        let mut st = tx.prepare_cached("INSERT INTO outbox(channel_id,alert,created_at) SELECT id,?,? FROM channels WHERE id=? AND enabled=1")?;
+        for id in channel_ids {
+            if st.execute((alert, now, id))? > 0 {
+                out.push((*id, tx.last_insert_rowid()));
+            }
         }
+    }
+    tx.commit()?;
+    Ok(out)
+}
+
+fn enqueue(app: &AppState, channel: i64, letter: Letter) {
+    let mut queues = app.outbox.channels.lock();
+    let queue = queues.entry(channel).or_insert_with(|| {
+        let (tx, rx) = mpsc::channel(500);
+        tokio::spawn(channel_worker(app.clone(), channel, rx));
+        tx
+    });
+    app.outbox.waiting.fetch_add(1, Ordering::Relaxed);
+    if let Err(e) = queue.try_send(letter) {
+        app.outbox.waiting.fetch_sub(1, Ordering::Relaxed);
+        let letter = e.into_inner();
+        tracing::error!(channel, "too many alerts are waiting for this channel, dropped: {}", letter.alert.title);
+        let app = app.clone();
+        tokio::spawn(async move { forget(&app, letter.id).await });
+    }
+}
+
+/// Delivered, or given up.
+async fn forget(app: &AppState, id: Option<i64>) {
+    let Some(id) = id else { return };
+    if let Err(e) = app.db.call(move |c| Ok(c.execute("DELETE FROM outbox WHERE id=?", [id])?)).await {
+        tracing::warn!("a delivered alert stays in the outbox and may arrive again after a restart: {e}");
+    }
+}
+
+/// Send what was still waiting when nadi stopped. News from more than a day ago would only confuse.
+pub async fn resume(app: &AppState) {
+    type Row = (i64, i64, String, String, i64, String);
+    let found = app
+        .db
+        .call(|c| {
+            let v = c
+                .prepare("SELECT o.id,o.channel_id,o.alert,o.only_to,o.created_at,c.name FROM outbox o JOIN channels c ON c.id=o.channel_id ORDER BY o.id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+                .collect::<Result<Vec<Row>, _>>()?;
+            Ok(v)
+        })
+        .await;
+    let rows = match found {
+        Ok(rows) => rows,
+        Err(e) => return tracing::error!("could not read the alerts that were waiting: {e}"),
+    };
+    if !rows.is_empty() {
+        tracing::info!("{} alerts were still waiting when nadi stopped", rows.len());
+    }
+    for (id, channel, alert, only, created, name) in rows {
+        let Ok(alert) = serde_json::from_str::<Alert>(&alert) else {
+            forget(app, Some(id)).await;
+            continue;
+        };
+        if created < now_ms() - DAY_MS {
+            log(app, Some(channel), name, &alert.event, Some(&"Not sent: nadi was off for more than a day".to_string())).await;
+            forget(app, Some(id)).await;
+            continue;
+        }
+        enqueue(app, channel, Letter { id: Some(id), alert: Arc::new(alert), only: serde_json::from_str(&only).unwrap_or_default() });
     }
 }
 
@@ -193,22 +281,24 @@ pub async fn send_for_monitors(app: &AppState, monitor_ids: &[i64], alert: Alert
             })
             .await;
         match found {
-            Ok(ids) => return send(app, &ids, alert),
+            Ok(ids) => return send(app, &ids, alert).await,
             Err(e) if attempt == 3 => tracing::error!("could not look up who to alert about \"{}\": {e}", alert.title),
             Err(_) => tokio::time::sleep(Duration::from_millis(500 * attempt)).await,
         }
     }
 }
 
-async fn channel_worker(app: AppState, id: i64, mut queue: mpsc::Receiver<Arc<Alert>>) {
-    while let Some(alert) = queue.recv().await {
-        deliver_with_retries(&app, id, &alert).await;
+async fn channel_worker(app: AppState, id: i64, mut queue: mpsc::Receiver<Letter>) {
+    while let Some(letter) = queue.recv().await {
+        deliver_with_retries(&app, id, &letter).await;
+        forget(&app, letter.id).await;
         app.outbox.waiting.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
-async fn deliver_with_retries(app: &AppState, id: i64, alert: &Alert) {
-    let mut only = vec![];
+async fn deliver_with_retries(app: &AppState, id: i64, letter: &Letter) {
+    let alert = &*letter.alert;
+    let mut only = letter.only.clone();
     for attempt in 0.. {
         // Read again every time: a fixed address should help the alerts that are already waiting.
         let ch = app.db.call(move |c| Ok(c.query_row(&format!("SELECT {CHANNEL_COLS} FROM channels WHERE id=?"), [id], Channel::from_row)?)).await;
@@ -216,7 +306,7 @@ async fn deliver_with_retries(app: &AppState, id: i64, alert: &Alert) {
             Ok(ch) if !ch.enabled => return,
             Ok(ch) => (channels::deliver(app, &ch, alert, &only).await, ch.name),
             Err(AppError::NotFound) => return,
-            Err(e) => (Err(Fail::new(e.to_string())), String::new()),
+            Err(e) => (Err(Fail { only: only.clone(), ..Fail::new(e.to_string()) }), String::new()),
         };
         let (Err(f), name) = res else {
             return log(app, Some(id), res.1, &alert.event, None).await;
@@ -226,6 +316,12 @@ async fn deliver_with_retries(app: &AppState, id: i64, alert: &Alert) {
             Some(s) if !f.permanent => f.wait.unwrap_or_default().max(Duration::from_secs(*s)).min(Duration::from_secs(900)),
             _ => return log(app, Some(id), name, &alert.event, Some(&f.message)).await,
         };
+        if f.only != only {
+            // Those who have it already must not get it again after a restart.
+            if let (Some(row), Ok(json)) = (letter.id, serde_json::to_string(&f.only)) {
+                let _ = app.db.call(move |c| Ok(c.execute("UPDATE outbox SET only_to=? WHERE id=?", (json, row))?)).await;
+            }
+        }
         only = f.only;
         tokio::time::sleep(wait).await;
     }

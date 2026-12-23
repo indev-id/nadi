@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Alerts that are still waiting survive a restart or a crash, and arrive in order
+- Repeat the alert of an outage until someone acknowledges it, and alert a second channel when nobody does. Off
+  until you turn it on under **Notifications**
+- Write the message of a webhook yourself, as JSON, form fields or text, to reach WhatsApp gateways, SMS, LINE and
+  other services. New event: `monitor.reminder`
+
 ## 0.1.0
 
 The first release:
