@@ -81,7 +81,7 @@ nadi sends a `POST`, or a `PUT` if you prefer, with your own headers if you add 
   "maintenance": null,
   "dedup_key": "nadi-monitor-6",
   "timestamp": 1797877873732,
-  "source": { "name": "Acme", "app": "nadi", "version": "0.1.0" }
+  "source": { "name": "Acme", "app": "nadi", "version": "0.2.0" }
 }
 ```
 

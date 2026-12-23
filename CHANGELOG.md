@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Alerts that are still waiting survive a restart or a crash, and arrive in order
 - Repeat the alert of an outage until someone acknowledges it, and alert a second channel when nobody does. Off
