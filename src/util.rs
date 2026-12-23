@@ -1,4 +1,4 @@
-use rand::RngCore;
+use rand::Rng;
 use sha2::{Digest, Sha256};
 
 pub fn now_ms() -> i64 {
@@ -17,7 +17,7 @@ pub fn day_of(ts_ms: i64) -> i64 {
 /// URL-safe random token (hex).
 pub fn random_token(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
-    rand::thread_rng().fill_bytes(&mut buf);
+    rand::rng().fill_bytes(&mut buf);
     hex::encode(buf)
 }
 

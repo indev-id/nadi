@@ -9,7 +9,7 @@ use crate::engine::checks::CheckResult;
 use crate::models::{Channel, Monitor};
 use crate::util::{day_of, now_ms, sha256_hex, DAY_MS};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -312,9 +312,9 @@ fn monitor(c: &Connection, id: i64, m: &Mon, now: i64, rng: &mut StdRng) -> Resu
     let mut hb = c.prepare_cached("INSERT INTO heartbeats(monitor_id,ts,status,latency_ms,message) VALUES(?,?,?,?,?)")?;
     let mut min = (m.days * DAY).min(30 * DAY);
     while min > end {
-        let ts = now - min * MIN + rng.gen_range(0..20_000);
+        let ts = now - min * MIN + rng.random_range(0..20_000);
         let s = status_at(min);
-        let l = (s == UP && m.kind != "push").then(|| latency(m.ms, ts, rng.gen()));
+        let l = (s == UP && m.kind != "push").then(|| latency(m.ms, ts, rng.random()));
         let msg = if s == UP { ok_message(m.kind) } else { reason };
         hb.execute(params![id, ts, s, l, if s == MAINTENANCE { "Under maintenance" } else { msg }])?;
         min -= if min > DAY { 15.max(step) } else { step };
@@ -332,7 +332,7 @@ fn monitor(c: &Connection, id: i64, m: &Mon, now: i64, rng: &mut StdRng) -> Resu
         let total = first - last;
         let down = (last + 1..=first).filter(|x| status_at(*x) == DOWN).count() as i64;
         let up = total - down;
-        ds.execute(params![id, day, up, down, up * latency(m.ms, day * DAY_MS, rng.gen()), up])?;
+        ds.execute(params![id, day, up, down, up * latency(m.ms, day * DAY_MS, rng.random()), up])?;
     }
     Ok(())
 }
