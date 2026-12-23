@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Import monitors and notification channels from Uptime Kuma, monitors from UptimeRobot and Better Stack, or your
-  own list, with a preview of what will be added
-- Export monitors, notification channels and status pages to one JSON file, and import it into another nadi
-
 ## 0.1.0
 
 The first release:
@@ -20,5 +14,8 @@ The first release:
 - Public JSON, share links and badges
 - A dashboard on a private address and status pages on a public one
 - People and teams as Admin, Editor or Viewer, with invites for many at once
+- Import monitors and notification channels from Uptime Kuma, monitors from UptimeRobot and Better Stack, or your
+  own list, with a preview of what will be added
+- Export monitors, notification channels and status pages to one JSON file, and import it into another nadi
 - A REST API and an MCP server
 - One program for Linux and macOS, a Docker image and an installer
