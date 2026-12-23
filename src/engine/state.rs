@@ -190,7 +190,7 @@ impl Day {
             return;
         }
         let at = ts.div_euclid(Self::STEP_MS);
-        if self.0.back().map_or(true, |s| s.at < at) {
+        if self.0.back().is_none_or(|s| s.at < at) {
             self.0.push_back(Slot { at, ..Default::default() });
             while self.0.front().is_some_and(|s| s.at <= at - 48) {
                 self.0.pop_front();

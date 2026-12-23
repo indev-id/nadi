@@ -151,7 +151,7 @@ pub async fn user_from_headers(app: &AppState, headers: &HeaderMap) -> Result<Op
                 match found {
                     Ok((u, tid, used)) => {
                         // To the minute is enough, and spares a write on every request.
-                        if used.map_or(true, |t| t < now - 60_000) {
+                        if used.is_none_or(|t| t < now - 60_000) {
                             c.execute("UPDATE api_tokens SET last_used_at=? WHERE id=?", (now, tid))?;
                         }
                         Ok(Some(u))

@@ -77,7 +77,7 @@ pub async fn watch(app: AppState) {
     let mut tick = tokio::time::interval(Duration::from_secs(600));
     loop {
         tick.tick().await;
-        let due = app.update_checked_at().map_or(true, |t| t < now_ms() - DAY_MS);
+        let due = app.update_checked_at().is_none_or(|t| t < now_ms() - DAY_MS);
         if !due || !app.settings.read().check_updates {
             continue;
         }
