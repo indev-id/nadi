@@ -118,12 +118,12 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "create_monitor",
-            "Create a monitor. kind: http | keyword | tcp | ping | dns | push. target: URL for http/keyword, host:port for tcp, hostname for ping/dns.",
+            "Create a monitor. kind: http | keyword | tls | tcp | ping | dns | push. target: URL for http/keyword, host or host:port for tls (watches an SSL certificate), host:port for tcp, hostname for ping/dns.",
             json!({
-                "name": { "type": "string" }, "kind": { "type": "string", "enum": ["http", "keyword", "tcp", "ping", "dns", "push"] },
+                "name": { "type": "string" }, "kind": { "type": "string", "enum": ["http", "keyword", "tls", "tcp", "ping", "dns", "push"] },
                 "target": { "type": "string" }, "interval_s": { "type": "integer", "default": 60 }, "timeout_s": { "type": "integer", "default": 10 },
                 "retries": { "type": "integer", "default": 1 }, "group_name": { "type": "string" },
-                "config": { "type": "object", "description": "http: method, headers, body, expected_status (e.g. \"200-299\"), follow_redirects, ignore_tls, cert_expiry_days. keyword: keyword, keyword_invert. dns: record_type, resolver, expected." }
+                "config": { "type": "object", "description": "http: method, headers, body, expected_status (e.g. \"200-299\"), follow_redirects, ignore_tls, cert_expiry_days. keyword: keyword, keyword_invert. tls: starttls (auto, none, smtp, imap, pop3, postgres), ignore_tls, cert_expiry_days. dns: record_type, resolver, expected." }
             }),
             &["name", "kind"],
             false,

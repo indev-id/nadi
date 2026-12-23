@@ -9,6 +9,7 @@ nadi checks it once and shows the answer.
 | --- | --- | --- |
 | **HTTP** | The address answers with a status you expect | URL |
 | **Keyword** | The same, and the page contains your text (or doesn't) | URL and text |
+| **SSL** | The certificate is valid, trusted and made for this address | Host, or `host:port` |
 | **TCP port** | The port accepts a connection | `host:port` |
 | **Ping** | The host answers a ping | Host or IP address |
 | **DNS** | The name has a record, or exactly the one you expect | Name |
@@ -49,11 +50,31 @@ a service that is often slow for a moment.
 | Headers and body | | **Format** tidies JSON. JSON pasted into Headers becomes header lines |
 | Healthy status codes | `200-299` | Ranges, lists and classes: `200,204,301` or `2xx,404` |
 | Follow redirects | On | |
-| Accept invalid certificates | Off | For certificates that you signed yourself |
 | User and password | | HTTP basic sign-in |
-| Warn before the certificate expires | 14 days | And again as the day comes closer. `0` turns it off |
 
 A keyword can ignore upper and lower case, or be turned around: down when the text **is** there.
+
+## SSL certificates
+
+Every HTTP and keyword monitor of an `https` address also watches its certificate. When the address
+redirects, nadi watches each certificate on the way, so an old one on `example.com` doesn't hide behind the
+new one on `www.example.com`.
+
+Add an **SSL** monitor for everything else: mail servers, databases, or a website whose pages you don't want to
+request. It uses port 443 unless you add another one. Once an hour is often enough.
+
+| Setting | Default | |
+| --- | --- | --- |
+| Warn before it expires | 14 days | And again at 7, 3 and 1. `0` turns it off |
+| Accept one that browsers don't trust | Off | For certificates that you signed yourself. nadi still warns before they expire |
+| SSL starts | From the port | Only for SSL monitors. Mail servers and PostgreSQL begin in plain text and then switch: SMTP on 25, 587 and 2525, IMAP on 143, POP3 on 110, PostgreSQL on 5432. Choose it yourself for other ports |
+
+The monitor goes **down** when the certificate has expired, belongs to another address, or can't be traced to an
+issuer that browsers trust. The last one often means that the server doesn't send the intermediate certificate:
+your own browser may know it already and show no problem, while other visitors get a warning.
+
+The page of the monitor shows who issued the certificate, for which names, and until when. The dashboard lists the
+ones that expire next.
 
 ## DNS
 

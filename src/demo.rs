@@ -75,6 +75,7 @@ fn ok_message(kind: &str) -> &'static str {
     match kind {
         "http" => "HTTP 200",
         "keyword" => "HTTP 200, keyword found",
+        "tls" => "The certificate is valid",
         "tcp" => "Connected",
         "ping" => "Reply received",
         "dns" => "93.184.216.34",
@@ -95,7 +96,12 @@ pub fn check(m: &Monitor) -> CheckResult {
     if m.kind == "push" {
         res.latency_ms = None;
     }
-    res.cert_expires_at = m.cfg_i64("demo_cert_days").map(|d| now_ms() + d * DAY_MS);
+    if let Some(days) = m.cfg_i64("demo_cert_days") {
+        let address = m.target.split("://").last().unwrap_or_default();
+        let host = address.split(['/', ':']).next().unwrap_or_default().to_string();
+        let names = vec![host.clone()];
+        res.certs.push(crate::engine::tls::Cert { host, expires_at: now_ms() + days * DAY_MS, issuer: "Let's Encrypt".into(), names });
+    }
     res
 }
 
@@ -166,6 +172,8 @@ const MONITORS: &[Mon] = &[
     // Kopi: 24-25, degraded
     Mon { name: "Online orders", group: "Kopi Senja", target: "https://order.kopi.test", mode: "degraded", ms: 260, msg: "HTTP 504 (expected 200-299)", cert: Some(33), since_min: 4, outages: &[(4 * DAY, 55), (28 * DAY, 25)], ..D },
     Mon { name: "Loyalty app", group: "Kopi Senja", target: "https://app.kopi.test/health", ms: 140, cert: Some(33), ..D },
+    // 26: on no status page
+    Mon { name: "Mail certificate", group: "Infrastructure", kind: "tls", target: "mail.acme.test:465", interval: 3600, ms: 64, cert: Some(12), ..D },
 ];
 
 fn seed(c: &Connection) -> Result<(), crate::error::AppError> {

@@ -1106,7 +1106,7 @@ async fn push(State(app): State<AppState>, Path(token): Path<String>, Query(q): 
     if let Some(l) = app.live.write().get_mut(&m.id) {
         l.last_push = Some(now_ms());
     }
-    let res = CheckResult { ok, latency_ms: q.ping.map(|p| p.clamp(0, DAY_MS)), message: msg, cert_expires_at: None };
+    let res = CheckResult { ok, latency_ms: q.ping.map(|p| p.clamp(0, DAY_MS)), message: msg, certs: vec![] };
     // A job that says it failed has failed. Its next run may be a day away, so there is nothing to wait for.
     let retries = if ok { m.retries } else { 0 };
     engine::process_result(&app, &Arc::new(m), res, retries).await;

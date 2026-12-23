@@ -220,13 +220,14 @@ fn nadi(v: &Value) -> File {
             let kind = match text(m, &["kind", "type"]).to_lowercase().as_str() {
                 "" | "https" | "website" | "api" => "http".to_string(),
                 "port" => "tcp".into(),
+                "ssl" | "certificate" => "tls".into(),
                 "heartbeat" | "cron" => "push".into(),
                 other => other.to_string(),
             };
             if matches!(kind.as_str(), "http" | "keyword") && !target.is_empty() && !target.contains("://") {
                 target = format!("https://{target}");
             }
-            if let (true, Some(p)) = (kind == "tcp" && !target.contains(':'), num(m, &["port"])) {
+            if let (true, Some(p)) = (matches!(kind.as_str(), "tcp" | "tls") && !target.contains(':'), num(m, &["port"])) {
                 target = host_port(&target, Some(p));
             }
             let name = match text(m, &["name", "title"]) {

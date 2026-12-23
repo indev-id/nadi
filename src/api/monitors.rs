@@ -319,5 +319,5 @@ pub async fn test_check(State(_app): State<AppState>, u: CurrentUser, Json(mut i
         channel_ids: vec![],
     };
     let r = engine::checks::Checker::new(&m).check(&m).await;
-    Ok(Json(json!({ "ok": r.ok, "latency_ms": r.latency_ms, "message": r.message, "cert_expires_at": r.cert_expires_at })))
+    Ok(Json(json!({ "ok": r.ok, "latency_ms": r.latency_ms, "message": r.message, "cert_expires_at": engine::tls::soonest(&r.certs).map(|c| c.expires_at), "certs": r.certs })))
 }

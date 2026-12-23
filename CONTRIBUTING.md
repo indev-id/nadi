@@ -19,7 +19,7 @@ cargo clippy --all-targets -- -D warnings && cargo test
 Then start a real server, break things, and look at what it does. It takes less than a minute:
 
 ```bash
-cargo build && python3 tests/live.py && python3 tests/alerts.py
+cargo build && python3 tests/live.py && python3 tests/alerts.py && python3 tests/certificates.py
 ```
 
 ## Add a channel
