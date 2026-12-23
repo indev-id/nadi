@@ -5,7 +5,7 @@ use crate::app::AppState;
 use crate::engine::checks::{read_up_to, root_cause, truncate};
 use crate::models::Channel;
 use crate::util::esc;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use serde_json::{json, Value};
 use sha2::Sha256;

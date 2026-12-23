@@ -3,7 +3,7 @@
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::util::{now_ms, random_token, sha256_hex};
-use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -64,9 +64,9 @@ impl CurrentUser {
 }
 
 pub fn hash_password(pw: &str) -> Result<String, AppError> {
-    let salt = SaltString::generate(&mut OsRng);
+    // With a random salt of its own.
     Argon2::default()
-        .hash_password(pw.as_bytes(), &salt)
+        .hash_password(pw.as_bytes())
         .map(|h| h.to_string())
         .map_err(|e| AppError::Internal(e.to_string()))
 }
@@ -235,4 +235,18 @@ pub fn session_cookie(app: &AppState, token: &str, max_age_s: i64) -> String {
 
 pub fn session_token(headers: &HeaderMap) -> Option<String> {
     cookie_value(headers, SESSION_COOKIE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passwords_from_older_versions_still_work() {
+        let old = "$argon2id$v=19$m=19456,t=2,p=1$xFA2ZPYLdsizS8MfweHYGQ$rDfFwYozQGP5n3BoPFgzzQNiPB7XfrRwKXGM1prsmO8";
+        assert!(verify_password("made with argon2 0.5", old) && !verify_password("another one", old));
+        let new = hash_password("pässword").unwrap();
+        assert!(new.starts_with("$argon2id$v=19$m=19456,t=2,p=1$") && verify_password("pässword", &new) && !verify_password("password", &new));
+        assert_ne!(new, hash_password("pässword").unwrap());
+    }
 }
