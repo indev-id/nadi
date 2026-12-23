@@ -38,7 +38,7 @@ hmac = "0.12"
 hex = "0.4"
 flate2 = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-parking_lot = "0.12"
+parking_lot = "0.13"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tracing = "0.1"
