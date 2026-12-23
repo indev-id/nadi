@@ -1,9 +1,10 @@
 //! Probe implementations: HTTP(S) + keyword + TLS expiry, TCP, ICMP ping, DNS.
 
 use crate::models::Monitor;
-use hickory_resolver::config::{NameServerConfigGroup, ResolverConfig, ResolverOpts};
+use hickory_resolver::config::{NameServerConfig, ResolverConfig, CLOUDFLARE};
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::RecordType;
-use hickory_resolver::TokioAsyncResolver;
+use hickory_resolver::TokioResolver;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -31,7 +32,7 @@ impl CheckResult {
 
 pub struct Checker {
     http: Option<reqwest::Client>,
-    resolver: Option<TokioAsyncResolver>,
+    resolver: Option<TokioResolver>,
 }
 
 impl Checker {
@@ -51,19 +52,18 @@ impl Checker {
                 .ok()
         });
         let resolver = (m.kind == "dns").then(|| {
-            let mut opts = ResolverOpts::default();
+            let config = match m.cfg_str("resolver").and_then(|s| s.trim().parse::<IpAddr>().ok()) {
+                Some(ip) => ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]),
+                None => ResolverConfig::udp_and_tcp(&CLOUDFLARE),
+            };
+            let mut builder = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
+            let opts = builder.options_mut();
             opts.timeout = timeout;
             opts.attempts = 1;
             opts.cache_size = 0;
-            match m.cfg_str("resolver").and_then(|s| s.trim().parse::<IpAddr>().ok()) {
-                Some(ip) => {
-                    let ns = NameServerConfigGroup::from_ips_clear(&[ip], 53, true);
-                    TokioAsyncResolver::tokio(ResolverConfig::from_parts(None, vec![], ns), opts)
-                }
-                None => TokioAsyncResolver::tokio(ResolverConfig::cloudflare(), opts),
-            }
+            builder.build().ok()
         });
-        Checker { http: http.flatten(), resolver }
+        Checker { http: http.flatten(), resolver: resolver.flatten() }
     }
 
     pub async fn check(&self, m: &Monitor) -> CheckResult {
@@ -157,7 +157,7 @@ impl Checker {
         match resolver.lookup(m.target.as_str(), rtype).await {
             Ok(lookup) => {
                 let latency = started.elapsed();
-                let answers: Vec<String> = lookup.iter().map(|r| r.to_string()).collect();
+                let answers: Vec<String> = lookup.answers().iter().map(|r| r.data.to_string()).collect();
                 if answers.is_empty() {
                     return CheckResult::down(format!("No {rtype} records")).with_latency(latency);
                 }
@@ -169,6 +169,7 @@ impl Checker {
                 }
                 CheckResult::up(latency, truncate(&joined, 200))
             }
+            Err(e) if e.is_no_records_found() => CheckResult::down(format!("No {rtype} records")),
             Err(e) => CheckResult::down(format!("DNS lookup failed: {e}")),
         }
     }

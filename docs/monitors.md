@@ -58,7 +58,8 @@ A keyword can ignore upper and lower case, or be turned around: down when the te
 ## DNS
 
 Types: `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `SOA` and `CAA`. Enter an expected value to notice when a
-record is changed. Without a resolver, nadi asks the one of its server.
+record is changed. Without a resolver of your own, nadi asks Cloudflare (`1.1.1.1`), so it sees what
+the world sees. For names that exist only in your network, enter the address of your own DNS server.
 
 ## Heartbeat
 

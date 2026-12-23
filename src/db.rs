@@ -294,7 +294,7 @@ CREATE INDEX incidents_auto ON incidents(monitor_id) WHERE source='auto';
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
-    let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let version = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? as usize;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
