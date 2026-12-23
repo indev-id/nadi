@@ -13,7 +13,7 @@ use crate::app::{AppState, Settings};
 use crate::auth::{CurrentUser, Role};
 use crate::error::{ApiResult, AppError};
 use crate::notify::email;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -74,6 +74,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/brand", put(crate::brand::update))
         .route("/api/brand/upload", post(crate::brand::upload))
         .route("/api/brand/palette", get(crate::brand::palette))
+        .route("/api/export", get(crate::transfer::export))
+        .route("/api/import", post(crate::transfer::import).layer(DefaultBodyLimit::max(crate::transfer::MAX_FILE)))
         .route("/api/markdown", post(render_markdown))
         .route("/api/{*rest}", get(api_404).post(api_404).put(api_404).delete(api_404))
 }

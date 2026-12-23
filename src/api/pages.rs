@@ -76,7 +76,7 @@ impl PageInput {
     }
 }
 
-fn save_monitors(c: &rusqlite::Connection, id: i64, monitors: &[PageMonitor]) -> Result<(), AppError> {
+pub fn save_monitors(c: &rusqlite::Connection, id: i64, monitors: &[PageMonitor]) -> Result<(), AppError> {
     c.execute("DELETE FROM status_page_monitors WHERE page_id=?", [id])?;
     for (pos, m) in monitors.iter().enumerate() {
         c.execute(

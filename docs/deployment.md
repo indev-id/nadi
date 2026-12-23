@@ -7,6 +7,10 @@ with a 64-bit system is enough. Put it on **another** server than the ones it wa
 
 ## The script
 
+<p align="center">
+  <img src="../assets/setup.gif" alt="The install command runs and prints a link. In the browser: 1, create your account. 2, choose Slack and send a test. 3, add shop.acme.test and test it. 4, invite two people. Then the monitor is up." width="820">
+</p>
+
 | | Linux with systemd | macOS |
 | --- | --- | --- |
 | Runs as | The service `nadi`, with its own user | A login item, only reachable from that Mac |

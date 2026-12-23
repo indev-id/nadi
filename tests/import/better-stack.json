@@ -1,0 +1,151 @@
+{
+  "data": [
+    {
+      "id": "1",
+      "type": "monitor",
+      "attributes": {
+        "pronounceable_name": "Homepage",
+        "url": "https://www.example.com",
+        "monitor_type": "status",
+        "monitor_group_id": null,
+        "paused": false,
+        "check_frequency": 180,
+        "request_timeout": 30,
+        "required_keyword": null,
+        "http_method": "get",
+        "request_body": "",
+        "request_headers": [
+          {
+            "id": "9",
+            "name": "X-Env",
+            "value": "production"
+          }
+        ],
+        "expected_status_codes": [],
+        "follow_redirects": true,
+        "verify_ssl": true,
+        "auth_username": "probe",
+        "port": null
+      }
+    },
+    {
+      "id": "2",
+      "type": "monitor",
+      "attributes": {
+        "pronounceable_name": "Login",
+        "url": "https://www.example.com/login",
+        "monitor_type": "expected_status_code",
+        "monitor_group_id": null,
+        "paused": false,
+        "check_frequency": 180,
+        "request_timeout": 30,
+        "required_keyword": null,
+        "http_method": "get",
+        "request_body": "",
+        "request_headers": [],
+        "expected_status_codes": [
+          200,
+          401
+        ],
+        "follow_redirects": true,
+        "verify_ssl": false,
+        "auth_username": "",
+        "port": null
+      }
+    },
+    {
+      "id": "3",
+      "type": "monitor",
+      "attributes": {
+        "pronounceable_name": "No error",
+        "url": "https://www.example.com",
+        "monitor_type": "keyword_absence",
+        "monitor_group_id": null,
+        "paused": false,
+        "check_frequency": 180,
+        "request_timeout": 30,
+        "required_keyword": "Fatal error",
+        "http_method": "get",
+        "request_body": "",
+        "request_headers": [],
+        "expected_status_codes": [],
+        "follow_redirects": true,
+        "verify_ssl": true,
+        "auth_username": "",
+        "port": null
+      }
+    },
+    {
+      "id": "4",
+      "type": "monitor",
+      "attributes": {
+        "pronounceable_name": "Mail",
+        "url": "mail.example.com",
+        "monitor_type": "smtp",
+        "monitor_group_id": null,
+        "paused": false,
+        "check_frequency": 180,
+        "request_timeout": 5000,
+        "required_keyword": null,
+        "http_method": "get",
+        "request_body": "",
+        "request_headers": [],
+        "expected_status_codes": [],
+        "follow_redirects": true,
+        "verify_ssl": true,
+        "auth_username": "",
+        "port": "587,465"
+      }
+    },
+    {
+      "id": "5",
+      "type": "monitor",
+      "attributes": {
+        "pronounceable_name": "Gateway",
+        "url": "10.0.0.1",
+        "monitor_type": "ping",
+        "monitor_group_id": null,
+        "paused": true,
+        "check_frequency": 180,
+        "request_timeout": 500,
+        "required_keyword": null,
+        "http_method": "get",
+        "request_body": "",
+        "request_headers": [],
+        "expected_status_codes": [],
+        "follow_redirects": true,
+        "verify_ssl": true,
+        "auth_username": "",
+        "port": null
+      }
+    },
+    {
+      "id": "6",
+      "type": "monitor",
+      "attributes": {
+        "pronounceable_name": "Sign in",
+        "url": null,
+        "monitor_type": "playwright",
+        "monitor_group_id": null,
+        "paused": false,
+        "check_frequency": 180,
+        "request_timeout": 30,
+        "required_keyword": null,
+        "http_method": "get",
+        "request_body": "",
+        "request_headers": [],
+        "expected_status_codes": [],
+        "follow_redirects": true,
+        "verify_ssl": true,
+        "auth_username": "",
+        "port": null
+      }
+    }
+  ],
+  "pagination": {
+    "first": "…",
+    "last": "…",
+    "prev": null,
+    "next": null
+  }
+}

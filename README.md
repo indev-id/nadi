@@ -28,6 +28,7 @@ the moment something breaks, and keeps your users informed on a status page.
 - **Light**: one program of 11 MB. 100 monitors, checked every 10 seconds, take about 16 MB of memory
 - **Fewer false alarms**: a failure is checked again before anyone is woken up
 - **Alerts that arrive**: 14 kinds of channels, always in order, and tried again when Slack itself is down
+- **Easy to move to**: [bring your monitors](#move-here) from Uptime Kuma, UptimeRobot or Better Stack
 - **Private by design**: the dashboard can stay on your own network while the status page is public
 - **Yours**: your logo, your color, your server
 
@@ -63,11 +64,7 @@ curl -fsSL https://raw.githubusercontent.com/indev-id/nadi/main/install.sh | sh
 ```
 
 It checks the download, starts nadi, keeps it running after a reboot, and prints a link. Open the link
-and follow the four steps:
-
-<p align="center">
-  <img src="assets/setup.gif" alt="The install command runs and prints a link. In the browser: 1, create your account. 2, choose Slack and send a test. 3, add shop.acme.test and test it. 4, invite two people. Then the monitor is up." width="820">
-</p>
+and follow four short steps: your account, where alerts go, your first monitor, and your team.
 
 > [!IMPORTANT]
 > **Set it up right away.** The first person to open a new nadi creates the admin account.
@@ -103,6 +100,24 @@ cargo install --locked --git https://github.com/indev-id/nadi
 
 Then start it with `nadi`. [More about running it](docs/deployment.md)
 
+## Move here?
+
+Already using another tool? Bring your monitors with you:
+
+| From | What comes along |
+| --- | --- |
+| **Uptime Kuma** 1 and 2 | Monitors, groups and notification channels. Cron jobs keep their token |
+| **UptimeRobot** | Monitors |
+| **Better Stack** | Monitors |
+| **Something else** | Whatever you put in a simple JSON list |
+
+1. [Get the file](docs/import-export.md#import) from your old tool.
+2. In nadi, open **Settings → Import and export** and choose it.
+3. See what will be added, and what nadi can't check in the same way. Untick what you don't want, and import.
+
+Not sure yet? Add everything paused, or let both run side by side for a while. And you're never locked in:
+[export](docs/import-export.md#export) your monitors, channels and status pages to one JSON file whenever you want.
+
 ## Your dashboard
 
 What needs you comes first, and everything that is fine stays quiet.
@@ -117,11 +132,7 @@ What needs you comes first, and everything that is fine stays quiet.
 ## Tell people what is going on
 
 Write an incident in Markdown, keep it internal or make it public, and post updates until it is solved.
-Everyone who subscribed to your status page hears about it.
-
-<p align="center">
-  <img src="assets/incident.gif" alt="1: a public incident is written. 2: it appears on the status page. 3: an update sets it to resolved. 4: the status page says 'All systems operational'." width="820">
-</p>
+Everyone who subscribed to your status page hears about it. [See it work](docs/incidents.md)
 
 Planned work? Schedule [maintenance](docs/incidents.md#maintenance): it shows on the status page, and
 nobody is alerted while it runs.
@@ -252,6 +263,7 @@ details can still [change](CHANGELOG.md).
 [Notifications](docs/notifications.md) ·
 [Incidents and maintenance](docs/incidents.md) ·
 [Status pages](docs/status-pages.md) ·
+[Import and export](docs/import-export.md) ·
 [Configuration](docs/configuration.md) ·
 [Deployment](docs/deployment.md) ·
 [API](docs/api.md) ·

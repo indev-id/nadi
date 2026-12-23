@@ -265,7 +265,7 @@ a.chip:hover { color: var(--text); }
 .tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; color: var(--h); background: color-mix(in srgb, var(--h) 13%, transparent); white-space: nowrap; }
 .chip + a > .tag, a + a > .tag { height: 26px; } [data-tag] { cursor: pointer; } [data-tag]:hover, a:hover > .tag { background: color-mix(in srgb, var(--h) 24%, transparent); }
 .tag button { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; display: grid; opacity: .7; } .tag button:hover { opacity: 1; } .tag button .i { width: 12px; height: 12px; }
-.link { color: var(--text-2); font-size: 13.5px; } .link:hover { color: var(--text); text-decoration: underline; }
+.link { color: var(--text-2); font-size: 13.5px; } .link:hover { color: var(--text); text-decoration: underline; } .link.inl { border: 0; background: none; padding: 0; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--unknown); flex: none; position: relative; }
 .dot.up { background: var(--up); } .dot.down { background: var(--down); } .dot.pending { background: var(--amber); } .dot.maint { background: var(--maint); }
@@ -397,6 +397,13 @@ a.irow:hover { background: var(--surface-2); }
 .editor { border: 1px solid var(--border-2); border-radius: var(--r); background: var(--surface); overflow: hidden; } .editor:focus-within { border-color: var(--accent-text); box-shadow: 0 0 0 3px var(--ring); }
 .editor .tabs { margin: 0; padding: 0 11px; gap: 14px; } .editor .tabs button { padding: 7px 0 8px; font-size: 12.5px; }
 .editor textarea { border: 0; border-radius: 0; min-height: 150px; background: none; box-shadow: none !important; display: block; } .editor .preview { padding: 10px 12px; min-height: 150px; }
+.dropfile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 30px 20px; border: 1px dashed var(--border-2); border-radius: var(--r); background: var(--surface); color: var(--text-2); cursor: pointer; text-align: center; position: relative; }
+.dropfile:hover, .dropfile.over, .dropfile:focus-within { border-color: var(--text-3); background: var(--surface-2); } .dropfile:has(:focus-visible) { box-shadow: 0 0 0 3px var(--ring); } .dropfile.busy { opacity: .6; pointer-events: none; }
+.dropfile b { color: var(--text); font-weight: 500; } .dropfile .i { width: 20px; height: 20px; margin-bottom: 4px; } .dropfile input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.srcs { display: flex; flex-direction: column; border-top: 1px solid var(--border); } .srcs details { border-bottom: 1px solid var(--border); } .srcs summary { display: flex; padding: 10px 0; } .srcs details.adv .body { padding: 0 0 18px; gap: 12px; } .srcs p { margin: 0; } .srcs b { color: var(--text); font-weight: 500; }
+.table.imp td { vertical-align: top; } .imp td label { display: flex; gap: 12px; cursor: pointer; } .imp td label input { margin-top: 3px; } .imp small { display: block; font-size: 13px; color: var(--text-3); overflow-wrap: anywhere; } .imp small.warn { color: var(--pending); } .imp td:first-child { width: 46%; min-width: 240px; } .imp .chip { margin-left: 6px; }
+.pickall { display: inline-flex; align-items: center; gap: 12px; cursor: pointer; } input[type=checkbox]:indeterminate { background: var(--accent); border-color: var(--accent); } input[type=checkbox]:indeterminate::after { content: ''; width: 8px; height: 2px; background: var(--accent-fg); }
+form > .tw-x { margin: 0 calc(var(--gx) * -1); } form > .tw-x > .table :is(th, td):first-child { padding-left: var(--gx); } form > .tw-x + .tw-x { margin-top: 28px; } .already { margin: 0 0 32px; max-width: 760px; } .sticky-actions .stay { margin-right: auto; }
 .checklist { max-height: 252px; overflow: auto; border: 1px solid var(--border-2); border-radius: var(--r); background: var(--surface); }
 .checklist label { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; } .checklist label:hover { background: var(--surface-2); }
 .checklist small { margin-left: auto; color: var(--text-3); font-size: 12.5px; }
@@ -564,6 +571,7 @@ dialog.modal[open] { animation: pop .16s var(--ease); }
   .bar .actions .btn:not(.primary) { font-size: 0; gap: 0; padding: 0; width: 34px; } .bar .actions .btn:not(.primary) .i { margin: 0; } .trail a, .trail i { display: none; } .trail :nth-child(1):last-child { display: block; }
   .grid2, .grid3, .fs, .full .brand-ed { grid-template-columns: minmax(0, 1fr); }
   .fs-t { border-right: 0; padding-bottom: 0; } .fs-b { padding-top: 16px; } .full .brand-ed > * + * { border-left: 0; border-top: 1px solid var(--border); }
+  .table.imp thead th + th { display: none; } .table.imp tr { display: block; padding: 11px var(--gx); border-bottom: 1px solid var(--border); } .table.imp :is(td, th) { display: block; width: auto; min-width: 0; padding: 0 !important; border: 0; height: auto; } .table.imp td + td { margin-top: 2px; font-size: 13.5px; } .table.imp td:has(label) ~ td { margin-left: 28px; } .table.imp td:empty { display: none; }
   .mbar { flex-direction: column-reverse; align-items: stretch; gap: 10px; } .mbar .tabs { align-self: auto; }   .tools { margin: 0; flex-wrap: wrap; } .searchbox { flex: 1; width: auto; min-width: 150px; } .mcols { display: none; }
   .mgrid { grid-template-columns: 14px minmax(0, 1fr) auto 34px; gap: 0 10px; } .mgrid .c-p, .mgrid .c-u { display: none; }
   .mgrp-h { padding-block: 9px; } .mgrp-h .t { flex-direction: column; gap: 0; }

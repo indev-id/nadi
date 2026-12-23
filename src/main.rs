@@ -15,6 +15,7 @@ mod mcp;
 mod models;
 mod notify;
 mod public;
+mod transfer;
 mod updates;
 mod util;
 

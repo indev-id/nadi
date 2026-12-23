@@ -122,6 +122,19 @@ try:
     b0=rss(p); r=a('POST','/api/channels/test',{'name':'x','kind':'webhook','config':{'url':T+'/endless'}})[1]; ok('endless answer stays small',rss(p)-b0<15,rss(p)-b0)
     r=a('POST','/api/channels/test',{'name':'x','kind':'slack','config':{'webhook_url':'http://127.0.0.1:1/SECRETHOOK'}})[1]; ok('errors hide the address','SECRETHOOK' not in r['error'] and 'connect' in r['error'].lower(),r)
     b0=rss(p); r=a('POST','/api/monitors/test',{'name':'k','kind':'keyword','target':T+'/big','config':{'keyword':'zzz'}}); ok('endless page stays small',rss(p)-b0<30 and r[0]==200,(rss(p)-b0,r))
+    # import and export
+    ok('viewers can neither import nor export',v('POST','/api/import',{'data':[{'url':T}]})[0]==403 and v('GET','/api/export?secrets=true')[0]==403)
+    plain=a('GET','/api/export')[1]; full=a('GET','/api/export?secrets=true')[1]
+    ok('an export has no secrets unless asked','S3CRET' not in json.dumps(plain) and tok not in json.dumps(plain) and not plain['channels'] and 'S3CRETPASS' in json.dumps(full) and tok in json.dumps(full))
+    r=a('POST','/api/import',{'data':full})[1]; ok('its own export adds nothing',r['added']=={'monitors':0,'channels':0,'pages':0},r)
+    r=a('POST','/api/import',{'data':'{"broken'}); ok('broken JSON is a clear error',r[0]==400 and 'JSON' in r[1]['error'],r)
+    many=[{'name':f'bulk {i}','url':f'{T}/{i}','group':'Bulk','config':{'body':'x'*8000}} for i in range(500)]
+    t0=time.time(); s,r=a('POST','/api/import',{'data':many,'dry_run':True}); ok('a preview changes nothing',s==200 and len(r['plan']['monitors'])==500 and len(a('GET','/api/monitors')[1]['monitors'])==3,(s,str(r)[:200]))
+    s,r=a('POST','/api/import',{'data':many}); ok('500 monitors in one 4 MB file',s==200 and r['added']['monitors']==500 and time.time()-t0<8,(s,str(r)[:200],time.time()-t0))
+    bulk=lambda:[m for m in a('GET','/api/monitors')[1]['monitors'] if m['monitor']['group_name']=='Bulk']
+    ok('imported monitors start by themselves',until(lambda:sum(m['live']['status']==1 for m in bulk())==500,45),sum(m['live']['status']==1 for m in bulk()))
+    ok('too large a file is refused',a('POST','/api/import',{'data':'x'*(11<<20)})[0]==413)
+    for m in bulk(): a('DELETE',f"/api/monitors/{m['monitor']['id']}")
     # push
     s,_=C()('GET',f'{P}/api/push/{tok}?ping=99999999999999999'); s2,_=a('GET',f'/api/monitors/{jid}'); ok('huge ping is harmless',s==200 and s2==200,(s,s2))
     state['hooks'].clear(); C()('GET',f'{P}/api/push/{tok}?status=down&msg=disk+full')
