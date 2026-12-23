@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>nadi</title>
+  <meta name="theme-color" content="#191919">
+  <link rel="icon" id="favicon" href="/assets/favicon.svg">
+  <link rel="preload" href="/assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="/assets/lib.js">
+  <link rel="modulepreload" href="/assets/ui.js">
+  <link rel="modulepreload" href="/assets/brand.js">
+  <link rel="stylesheet" href="/assets/app.css">
+  <style id="brand-css"></style>
+  <script>
+    (function () {
+      var t = 'dark';
+      try { t = localStorage.getItem('nadi-theme') || t; } catch (e) { /* storage is blocked */ }
+      document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : t;
+    })();
+    // Filled in by the server, so custom colors and logos are there on the first paint.
+    window.NADI_BRAND = /*BRAND*/null;
+    if (window.NADI_BRAND) {
+      document.getElementById('brand-css').textContent = NADI_BRAND.css;
+      document.getElementById('favicon').href = NADI_BRAND.icon_url;
+    }
+  </script>
+</head>
+<body>
+  <div class="splash"><img src="/assets/logo-animated.svg" alt="nadi" style="filter:var(--splash-filter,none)"></div>
+  <script>
+    (function () {
+      var img = document.querySelector('.splash img'), light = document.documentElement.dataset.theme === 'light', b = window.NADI_BRAND;
+      var own = b && (light ? b.logo || b.logo_dark : b.logo_dark || b.logo);
+      if (own) { img.src = '/brand/' + own; img.className = 'own'; } else if (light) img.style.filter = 'invert(1)';
+    })();
+  </script>
+  <noscript>nadi needs JavaScript for the dashboard. Public status pages work without it.</noscript>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>

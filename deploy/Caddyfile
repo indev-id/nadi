@@ -1,0 +1,15 @@
+# Public status pages on a subdomain. Only the public listener is proxied,
+# so the dashboard, /api and /mcp are not reachable from the internet at all.
+status.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3002
+}
+
+# Optional: the dashboard behind your VPN / private DNS name.
+# nadi.internal.example.com {
+# 	@private remote_ip 10.0.0.0/8 192.168.0.0/16 100.64.0.0/10
+# 	handle @private {
+# 		reverse_proxy 127.0.0.1:3001
+# 	}
+# 	respond 403
+# }

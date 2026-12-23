@@ -1,0 +1,38 @@
+[Unit]
+Description=nadi uptime monitoring
+Documentation=https://github.com/indev-id/nadi
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nadi
+Group=nadi
+EnvironmentFile=-/etc/nadi/nadi.env
+Environment=NADI_DATA=/var/lib/nadi
+ExecStart=/usr/local/bin/nadi
+Restart=on-failure
+RestartSec=2
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+StateDirectory=nadi
+# The database holds SMTP and webhook secrets: keep it private to the nadi user.
+StateDirectoryMode=0700
+UMask=0077
+ReadWritePaths=/var/lib/nadi
+# Lets nadi bind :80/:443 if you choose to, and send ICMP pings.
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

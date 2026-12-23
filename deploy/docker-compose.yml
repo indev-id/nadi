@@ -1,0 +1,25 @@
+# nadi with split listeners.
+#
+#   admin  -> 127.0.0.1:3001  (dashboard, /api, /mcp) - keep it on your private network or VPN
+#   public -> 0.0.0.0:3002    (status pages, public JSON, subscribe, share links, badges, push)
+#
+# Put a reverse proxy with TLS in front of the public port (see Caddyfile in this folder).
+
+services:
+  nadi:
+    image: indevid/nadi:latest
+    # build: ..            # or build from source
+    restart: unless-stopped
+    environment:
+      NADI_LISTEN: 0.0.0.0:3001
+      NADI_PUBLIC_LISTEN: 0.0.0.0:3002
+      NADI_BASE_URL: http://nadi.internal:3001        # where your team opens the dashboard
+      NADI_PUBLIC_URL: https://status.example.com     # what visitors and subscribers see
+    ports:
+      - "127.0.0.1:3001:3001"   # admin: bind to a private interface only
+      - "3002:3002"             # public
+    volumes:
+      - nadi-data:/data
+
+volumes:
+  nadi-data:

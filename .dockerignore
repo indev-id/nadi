@@ -1,0 +1,12 @@
+target
+data
+brand
+docs
+deploy
+.git
+.claude
+*.db
+*.db-*
+assets
+tests
+.github

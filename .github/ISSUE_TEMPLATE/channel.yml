@@ -1,0 +1,23 @@
+name: New channel or monitor
+description: A service nadi should notify, or something it should be able to watch
+labels: [channel, needs triage]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: What is it?
+      placeholder: Matrix
+    validations: { required: true }
+  - type: textarea
+    id: docs
+    attributes:
+      label: How does it work?
+      description: A link to its API helps us most. Maybe it already works with a [webhook](https://github.com/indev-id/nadi/blob/main/docs/notifications.md#webhook).
+    validations: { required: true }
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to help?
+      options:
+        - label: I can test it
+        - label: I'd like to build it, with some guidance

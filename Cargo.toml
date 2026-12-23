@@ -1,0 +1,54 @@
+[package]
+name = "nadi"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight, blazingly fast uptime monitoring & status pages. One binary, zero dependencies."
+license = "MIT"
+repository = "https://github.com/indev-id/nadi"
+readme = "README.md"
+keywords = ["uptime", "monitoring", "status-page", "incident", "mcp"]
+categories = ["web-programming", "command-line-utilities"]
+rust-version = "1.80"
+
+[[bin]]
+name = "nadi"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "form", "tokio"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "timeout"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+r2d2 = "0.8"
+r2d2_sqlite = "0.25"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname", "pool"] }
+hickory-resolver = { version = "0.24", default-features = false, features = ["tokio-runtime", "system-config"] }
+surge-ping = "0.8"
+x509-parser = "0.16"
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+clap = { version = "4", features = ["derive", "env"] }
+argon2 = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+flate2 = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+parking_lot = "0.12"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 1

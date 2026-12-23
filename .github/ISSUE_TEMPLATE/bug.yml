@@ -1,0 +1,42 @@
+name: Bug
+description: Something doesn't work
+labels: [bug, needs triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. **Issues are public:** remove addresses, host names, user names, passwords, tokens and webhook addresses first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: What you did, step by step. For a monitor, also its kind and settings.
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Logs
+      description: From `sudo journalctl -u nadi` or `docker logs nadi`, if they say something about it.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Next to the logo in the dashboard, or from `nadi --version`
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: Where does nadi run?
+      options: [Docker, Linux with systemd, macOS, Something else]
+    validations: { required: true }
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+      description: Only if it's about how something looks or reacts
