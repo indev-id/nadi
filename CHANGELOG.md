@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Import monitors and notification channels from Uptime Kuma, monitors from UptimeRobot and Better Stack, or your
+  own list, with a preview of what will be added
+- Export monitors, notification channels and status pages to one JSON file, and import it into another nadi
+
 ## 0.1.0
 
 The first release:

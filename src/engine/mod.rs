@@ -135,6 +135,29 @@ fn spawn_monitor(app: &AppState, m: Monitor, delay: Duration) {
     tokio::spawn(run_monitor(app.clone(), Arc::new(m), delay, stopped));
 }
 
+/// Starts monitors that were added together, spread out so they don't all check in the same second.
+pub async fn start_added(app: &AppState, ids: &[i64]) {
+    let _one_at_a_time = app.reloading.lock().await;
+    let ids: std::collections::HashSet<i64> = ids.iter().copied().collect();
+    let all = match app.db.call(|c| Monitor::load_all(c)).await {
+        Ok(all) => all,
+        Err(e) => return tracing::error!("could not start the imported monitors: {e}"),
+    };
+    let spread = (ids.len() as u64 * 50).clamp(300, 30_000);
+    for m in all.into_iter().filter(|m| ids.contains(&m.id)) {
+        {
+            let mut live = app.live.write();
+            let l = live.entry(m.id).or_default();
+            l.status = if m.paused { PAUSED } else { UNKNOWN };
+            l.since = now_ms();
+        }
+        if !m.paused {
+            spawn_monitor(app, m, Duration::from_millis(rand::random::<u64>() % spread));
+        }
+    }
+    app.emit(json!({ "type": "resync" }));
+}
+
 /// Re-read a monitor after it was created, edited, paused or deleted.
 pub async fn reload_monitor(app: &AppState, id: i64) {
     let _one_at_a_time = app.reloading.lock().await;

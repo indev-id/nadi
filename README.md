@@ -28,6 +28,7 @@ the moment something breaks, and keeps your users informed on a status page.
 - **Light**: one program of 11 MB. 100 monitors, checked every 10 seconds, take about 16 MB of memory
 - **Fewer false alarms**: a failure is checked again before anyone is woken up
 - **Alerts that arrive**: 14 kinds of channels, always in order, and tried again when Slack itself is down
+- **Easy to move to**: import your monitors from Uptime Kuma, UptimeRobot or Better Stack
 - **Private by design**: the dashboard can stay on your own network while the status page is public
 - **Yours**: your logo, your color, your server
 
@@ -212,6 +213,19 @@ Invite many people at once with links. Each person chooses their own password.
 </details>
 
 <details>
+<summary><b>Coming from Uptime Kuma or another tool?</b></summary>
+
+<br>
+
+Open **Settings, Import and export** and choose the file of your old tool. You see what will be added, and what
+nadi can't do in the same way, before anything changes. Heartbeats of Uptime Kuma keep their token.
+[How to get the file](docs/import-export.md)
+
+You can export everything to one JSON file too.
+
+</details>
+
+<details>
 <summary><b>Forgot your password?</b></summary>
 
 <br>
@@ -252,6 +266,7 @@ details can still [change](CHANGELOG.md).
 [Notifications](docs/notifications.md) ·
 [Incidents and maintenance](docs/incidents.md) ·
 [Status pages](docs/status-pages.md) ·
+[Import and export](docs/import-export.md) ·
 [Configuration](docs/configuration.md) ·
 [Deployment](docs/deployment.md) ·
 [API](docs/api.md) ·

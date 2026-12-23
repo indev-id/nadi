@@ -1,0 +1,49 @@
+{
+  "nextLink": "https://api.uptimerobot.com/v3/monitors?cursor=2",
+  "data": [
+    {
+      "id": 1,
+      "type": "HTTP",
+      "friendlyName": "API",
+      "url": "https://api.example.com",
+      "interval": 60,
+      "timeout": 30,
+      "status": "UP",
+      "followRedirections": false,
+      "authType": "BEARER",
+      "httpPassword": "example",
+      "httpMethodType": "POST",
+      "successHttpResponseCodes": [
+        "2xx",
+        "404"
+      ],
+      "customHttpHeaders": {
+        "X-Env": "production"
+      },
+      "postValueType": "RAW_JSON",
+      "postValueData": {
+        "ping": true
+      },
+      "keywordType": null,
+      "port": null
+    },
+    {
+      "id": 2,
+      "type": "PORT",
+      "friendlyName": "Database",
+      "url": "db.example.com",
+      "port": 5432,
+      "interval": 60,
+      "timeout": 30,
+      "status": "PAUSED"
+    },
+    {
+      "id": 3,
+      "type": "DNS",
+      "friendlyName": "Names",
+      "url": "example.com",
+      "interval": 60,
+      "status": "UP"
+    }
+  ]
+}

@@ -109,6 +109,25 @@ curl -H "Authorization: Bearer $NADI_TOKEN" -H "Content-Type: application/json" 
 `title`, `starts_at`, `ends_at` and at least one of `monitor_ids` are needed. `description` and `notify` are
 optional. The two times can be milliseconds or text like `2027-01-15T22:00:00Z`.
 
+## Import and export
+
+| | |
+| --- | --- |
+| `GET /api/export` | Monitors and status pages. `?secrets=true` adds passwords, tokens and channels |
+| `POST /api/import` | Add what is in a [file](import-export.md) |
+
+| Field | |
+| --- | --- |
+| `data` | The file |
+| `dry_run` | `true` answers with what would happen, row by row, and changes nothing |
+| `paused` | `true` adds the monitors without starting them |
+| `only` | Which rows of the preview to add: `{"monitors": [0, 2], "channels": [], "pages": []}`. Left out, all of them |
+
+```bash
+curl https://nadi.example.com/api/export?secrets=true -H "Authorization: Bearer $NADI_TOKEN" > nadi.json
+jq '{data: .}' nadi.json | curl https://other.example.com/api/import -H "Authorization: Bearer $OTHER_TOKEN" -H "Content-Type: application/json" -d @-
+```
+
 ## Everything else
 
 | | |

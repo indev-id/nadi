@@ -1,0 +1,80 @@
+{
+  "stat": "ok",
+  "pagination": {
+    "offset": 0,
+    "limit": 50,
+    "total": 6
+  },
+  "monitors": [
+    {
+      "id": 1,
+      "friendly_name": "Website",
+      "url": "https://www.example.com",
+      "type": 1,
+      "sub_type": "",
+      "keyword_type": null,
+      "keyword_value": "",
+      "http_username": "probe",
+      "http_password": "example",
+      "port": "",
+      "interval": 300,
+      "timeout": 30,
+      "status": 2,
+      "http_method": 1
+    },
+    {
+      "id": 2,
+      "friendly_name": "No error",
+      "url": "https://www.example.com",
+      "type": 2,
+      "sub_type": "",
+      "keyword_type": 1,
+      "keyword_case_type": 1,
+      "keyword_value": "Fatal error",
+      "port": "",
+      "interval": 60,
+      "status": 2,
+      "http_method": 1
+    },
+    {
+      "id": 3,
+      "friendly_name": "Search works",
+      "url": "https://www.example.com/search",
+      "type": 2,
+      "keyword_type": 2,
+      "keyword_case_type": 0,
+      "keyword_value": "results",
+      "port": "",
+      "interval": 60,
+      "status": 9
+    },
+    {
+      "id": 4,
+      "friendly_name": "Gateway",
+      "url": "10.0.0.1",
+      "type": 3,
+      "port": "",
+      "interval": 300,
+      "status": 0
+    },
+    {
+      "id": 5,
+      "friendly_name": "Mail",
+      "url": "mail.example.com",
+      "type": 4,
+      "sub_type": 4,
+      "port": "",
+      "interval": 300,
+      "status": 2
+    },
+    {
+      "id": 6,
+      "friendly_name": "Backup",
+      "url": "",
+      "type": 5,
+      "port": "",
+      "interval": 86400,
+      "status": 1
+    }
+  ]
+}

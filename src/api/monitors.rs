@@ -157,6 +157,18 @@ pub async fn heartbeats(State(app): State<AppState>, _u: CurrentUser, Path(id): 
     Ok(Json(json!({ "from": from, "to": now, "bucket_ms": bucket, "points": rows })))
 }
 
+/// Sends the alerts of a new monitor to these channels, or to the default ones.
+pub fn link_channels(c: &rusqlite::Connection, monitor: i64, channels: Option<Vec<i64>>) -> Result<(), AppError> {
+    let channels: Vec<i64> = match channels {
+        Some(v) => v,
+        None => c.prepare_cached("SELECT id FROM channels WHERE is_default=1")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?,
+    };
+    for ch in channels {
+        c.execute("INSERT OR IGNORE INTO monitor_channels(monitor_id,channel_id) SELECT ?,id FROM channels WHERE id=?", (monitor, ch))?;
+    }
+    Ok(())
+}
+
 pub async fn create_monitor(app: &AppState, mut input: MonitorInput) -> ApiResult<Monitor> {
     input.validate()?;
     let now = now_ms();
@@ -173,13 +185,7 @@ pub async fn create_monitor(app: &AppState, mut input: MonitorInput) -> ApiResul
                     input.config.to_string(), input.paused.unwrap_or(false), input.group_name, push, now, now
                 ],
             )?;
-            let channels: Vec<i64> = match input.channel_ids {
-                Some(v) => v,
-                None => tx.prepare("SELECT id FROM channels WHERE is_default=1")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?,
-            };
-            for ch in channels {
-                tx.execute("INSERT OR IGNORE INTO monitor_channels(monitor_id,channel_id) SELECT ?,id FROM channels WHERE id=?", (id, ch))?;
-            }
+            link_channels(&tx, id, input.channel_ids)?;
             tx.commit()?;
             Ok(id)
         })

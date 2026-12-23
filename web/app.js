@@ -32,7 +32,7 @@ const routes = [
   ['/maintenance', viewMaintenance], ['/status-pages', viewPages], ['/status-pages/new', viewPageForm], ['/status-pages/:id', viewPageForm],
   ['/integrations', viewChannels],
   ['/settings/profile', viewProfile], ['/settings/api', viewApi], ['/settings/team', viewTeam], ['/settings/general', viewGeneral],
-  ['/settings/branding', viewBranding], ['/settings/email', viewEmail], ['/settings/system', viewSystem],
+  ['/settings/branding', viewBranding], ['/settings/email', viewEmail], ['/settings/system', viewSystem], ['/settings/import', viewTransfer],
 ];
 // Addresses from before settings had its own area.
 const moved = () => ({ '/forgot-password': '/', '/account': '/settings/profile', '/api': '/settings/api', '/team': '/settings/team', '/settings': can('admin') ? '/settings/general' : '/settings/profile' });
@@ -339,7 +339,7 @@ function paintNav() {
     <a class="back" href="/" data-name="Back">${ic('back')}<span class="t">Settings</span></a>
     <h2><span>You</span></h2>${link('/settings/profile', 'user', 'Profile')}${link('/settings/api', 'code', 'API and MCP')}
     <h2><span>${hasOwnName() ? S.auth.site_name : 'Workspace'}</span></h2>${can('admin') ? html`${link('/settings/general', 'settings', 'General')}${link('/settings/branding', 'palette', 'Branding')}${link('/settings/email', 'mail', 'Email')}` : ''}
-    ${link('/settings/team', 'users', 'Team')}${can('admin') ? link('/settings/system', 'server', 'System') : ''}`
+    ${link('/settings/team', 'users', 'Team')}${can('editor') ? link('/settings/import', 'swap', 'Import and export') : ''}${can('admin') ? link('/settings/system', 'server', 'System') : ''}`
     : html`${link('/', 'dashboard', 'Dashboard')}${link('/monitors', 'monitor', 'Monitors', 'nav-monitors')}${link('/incidents', 'incident', 'Incidents', 'nav-incidents')}${link('/maintenance', 'wrench', 'Maintenance')}
     ${link('/status-pages', 'globe', 'Status pages')}${link('/integrations', 'bell', 'Notifications')}${link('/settings', 'settings', 'Settings')}`);
   paintCounts();
@@ -347,7 +347,7 @@ function paintNav() {
 
 const SECTIONS = [
   ['/settings/profile', 'user', 'Profile'], ['/settings/api', 'code', 'API and MCP'], ['/settings/general', 'settings', 'General'], ['/settings/branding', 'palette', 'Branding'],
-  ['/settings/email', 'mail', 'Email'], ['/settings/team', 'users', 'Team'], ['/settings/system', 'server', 'System'],
+  ['/settings/email', 'mail', 'Email'], ['/settings/team', 'users', 'Team'], ['/settings/system', 'server', 'System'], ['/settings/import', 'swap', 'Import and export'],
   ['/incidents', 'incident', 'Incidents'], ['/maintenance', 'wrench', 'Maintenance'], ['/status-pages', 'globe', 'Status pages'], ['/integrations', 'bell', 'Notifications'], ['/monitors', 'monitor', 'Monitors'], ['/', 'dashboard', 'Dashboard'],
 ];
 // Each section keeps one color, on its active menu item and in the header bar.
@@ -360,6 +360,8 @@ const bar = (trail = [], actions = '') => {
   return html`<div class="bar"><button type="button" class="icon-btn" data-menu aria-label="Menu">${ic('menu')}</button>${trail.length ? html`<a class="icon-btn to-parent" href="${trail.findLast(([, h]) => h)?.[1] || href}" aria-label="Back">${ic('back')}</a>` : ''}<span class="bi ${sectionHue(href)}">${ic(icon)}</span><nav class="trail" aria-label="Breadcrumb">${crumb([label, trail.length && href])}${trail.map((t) => html`<i>/</i>${crumb(t)}`)}</nav>${actions ? html`<div class="actions">${actions}</div>` : ''}</div>`;
 };
 const pageHead = (title, sub = '', actions = '', trail = []) => html`${bar(trail, actions)}<header class="ph"><h1>${title}</h1>${sub ? html`<p>${sub}</p>` : ''}</header>`;
+/** For an empty nadi: most people come from another tool. */
+const importLink = () => (can('editor') ? html`<a class="btn" href="/settings/import">Import from another tool</a>` : '');
 const secHead = (title, sub = '', end = '') => html`<div class="sec-h"><h2>${title}</h2>${sub ? html`<p>${sub}</p>` : ''}${end ? html`<div class="end">${end}</div>` : ''}</div>`;
 
 // ------------------------------------------------------------------ auth views
@@ -451,7 +453,7 @@ async function viewSteps() {
   [null, stepChannel, stepMonitor, stepTeam][at]({ at, channels: channels.map((c) => c.channel), monitors });
 }
 const nextStep = (at) => (SETUP[at + 1] ? go(`/setup/${SETUP[at + 1][0]}`) : finishSetup());
-async function finishSetup() { await api('/setup/finish', { method: 'POST' }); await enter('/'); }
+async function finishSetup(to = '/') { await api('/setup/finish', { method: 'POST' }); await enter(to); }
 const doneList = (rows) => (rows.length ? html`<ul class="added">${rows.map((r) => html`<li>${r}</li>`)}</ul>` : '');
 
 function stepChannel({ at, channels }) {
@@ -498,7 +500,9 @@ function stepMonitor({ at, channels, monitors }) {
       ${field('Name', raw('<input type="text" name="name" placeholder="Website" autocomplete="off">'))}
       ${field('Check every', seg('interval_s', [['30', '30 seconds'], ['60', '1 minute'], ['300', '5 minutes']], '60'))}
       <div id="res" class="result" role="status"></div>
-      <div class="wiz-f"><button class="btn primary" id="save">Save and continue</button><button type="button" class="btn" id="test">Test</button><button type="button" class="btn ${monitors.length ? '' : 'ghost'}" id="next">${monitors.length ? 'Continue' : 'Skip for now'}</button></div></form>`, true);
+      <div class="wiz-f"><button class="btn primary" id="save">Save and continue</button><button type="button" class="btn" id="test">Test</button><button type="button" class="btn ${monitors.length ? '' : 'ghost'}" id="next">${monitors.length ? 'Continue' : 'Skip for now'}</button></div></form>
+    ${monitors.length ? '' : html`<p class="muted small">Coming from Uptime Kuma, UptimeRobot or Better Stack? <button type="button" class="link inl" id="imp">Import your monitors</button></p>`}`, true);
+  if ($('#imp')) $('#imp').onclick = () => finishSetup('/settings/import');
   const f = $('#f');
   let named = false, checked = null;
   const target = () => {
@@ -666,7 +670,7 @@ async function viewDashboard({ root }) {
   const draw = () => {
     const list = mon.monitors, n = (k) => list.filter((m) => key(m) === k).length;
     if (!list.length) {
-      root.innerHTML = String(html`<div class="page">${bar()}${blank('dashboard', { icon: 'monitor', title: 'Nothing to watch yet', text: 'Add a website, API, port, host or cron job. nadi starts checking it right away.', act: addFirst('New monitor', 'href="/monitors/new"') })}</div>`);
+      root.innerHTML = String(html`<div class="page">${bar()}${blank('dashboard', { icon: 'monitor', title: 'Nothing to watch yet', text: 'Add a website, API, port, host or cron job. nadi starts checking it right away.', act: html`${addFirst('New monitor', 'href="/monitors/new"')}${importLink()}` })}</div>`);
       return;
     }
     const down = n('down'), slow = n('pending'), maintNow = mt.maintenance.filter((m) => m.state === 'in_progress'), open = inc.incidents, opened = inc.counts.open;
@@ -801,7 +805,7 @@ async function viewMonitors({ root, query }) {
     root.innerHTML = String(html`<div class="page">
       ${pageHead('Monitors', data.monitors.length ? html`<span id="sum">${sum()}</span>` : '', can('editor') ? html`<a class="btn primary" href="/monitors/new">${ic('plus')}New monitor</a>` : '')}
       ${data.monitors.length ? html`<div class="mbar"><div class="tabs" id="tabs" role="group" aria-label="Filter by state">${tabs()}</div><div class="tools">${searchBox(q, 'Search monitors')}</div></div><div id="mlist">${list()}</div>`
-      : blank('monitors', { icon: 'monitor', title: 'No monitors yet', text: 'Add a website, API, port, host or cron job. nadi starts checking it right away.', act: addFirst('New monitor', 'href="/monitors/new"') })}
+      : blank('monitors', { icon: 'monitor', title: 'No monitors yet', text: 'Add a website, API, port, host or cron job. nadi starts checking it right away.', act: html`${addFirst('New monitor', 'href="/monitors/new"')}${importLink()}` })}
     </div>`);
   };
   const refresh = () => keepFocus(root, () => {
@@ -1783,6 +1787,93 @@ async function viewEmail({ root }) {
   saveOn(root, $('#f', root), (b) => ({ ...b, smtp_port: +b.smtp_port || 587 }));
   $('#testto', root).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#testmail', root).click(); } };
   $('#testmail', root).onclick = async (e) => { const r = await busy(e.currentTarget, () => api('/settings/test-email', { method: 'POST', body: { to: $('#testto', root).value } })); r.ok ? toast('Test email sent') : toast(r.error, 'err'); };
+}
+
+// ------------------------------------------------------------------ settings: import and export
+// Uptime Kuma 2 has no backup button, so its file comes straight from the database.
+const KUMA_COLS = 'id,name,type,active,parent,url,method,hostname,port,interval,timeout,maxretries,keyword,invert_keyword,ignore_tls,upside_down,maxredirects,accepted_statuscodes_json,dns_resolve_type,dns_resolve_server,push_token,headers,body,http_body_encoding,auth_method,basic_auth_user,basic_auth_pass,proxy_id,conditions';
+const jsonRows = (table, cols) => `(SELECT json_group_array(json_object(${cols.split(',').map((c) => `'${c}',${c}`).join(',')})) FROM ${table})`;
+const KUMA_SQL = `SELECT json_object('monitorList',${jsonRows('monitor', KUMA_COLS)},'notificationList',${jsonRows('notification', 'id,name,active,is_default,config')},'monitorNotification',${jsonRows('monitor_notification', 'monitor_id,notification_id')})`;
+const SOURCES = [
+  ['Uptime Kuma 2', html`Version 2 has no backup button. Run this where Uptime Kuma runs in Docker. It only reads.`, `docker exec uptime-kuma sqlite3 -readonly /app/data/kuma.db "${KUMA_SQL}" > uptime-kuma.json`],
+  ['Uptime Kuma 1', html`Open <b>Settings, Backup</b> and choose <b>Export</b>.`],
+  ['UptimeRobot', html`Create a read-only API key under <b>Integrations &amp; API</b>, put it in this command and run it.`, 'curl "https://api.uptimerobot.com/v3/monitors?limit=200" \\\n  -H "Authorization: Bearer YOUR_API_KEY" > uptimerobot.json'],
+  ['Better Stack', html`Create an API token in the settings of your team, put it in this command and run it.`, 'curl "https://incidents.betterstack.com/api/v6/monitors?per_page=250" \\\n  -H "Authorization: Bearer YOUR_API_TOKEN" > better-stack.json'],
+  ['Another nadi', html`Open <b>Settings, Import and export</b> there and choose <b>Download</b>.`],
+  ['Something else', html`Write a list like this. Only an address is required.`, JSON.stringify([{ name: 'Website', url: 'https://example.com' }, { name: 'Database', type: 'tcp', url: 'db.example.com:5432', group: 'Production', interval: 30 }], null, 2), 'json'],
+];
+const MAX_FILE = 10 * 1024 * 1024;
+
+function viewTransfer({ root }) {
+  if (!can('editor')) return viewNotFound({ root });
+  const start = () => {
+    root.innerHTML = String(html`<div class="page">${pageHead('Import and export', 'Bring your monitors from another tool, or take everything with you.')}
+      ${block('Import', 'You see what will be added before anything changes. What is already here stays as it is.', html`
+        <label class="dropfile"><input type="file" accept=".json,application/json">${ic('up')}<b>Choose a JSON file</b><span>or drop it here</span></label>
+        <div id="err" class="result bad" role="alert" hidden></div>
+        <div class="field"><span class="lbl">Where to get the file</span><div class="srcs">${SOURCES.map(([name, how, code, lang = 'bash']) => html`<details class="adv"><summary>${ic('chevron')}${name}</summary><div class="body"><p class="muted">${how}</p>${code ? codeBlock(code, lang, { title: lang === 'json' ? 'monitors.json' : 'Terminal' }) : ''}</div></details>`)}</div></div>`)}
+      ${block('Export', 'One JSON file with your monitors, notification channels and status pages. History, incidents and people are not in it.', html`
+        ${toggle('secrets', true, 'Include passwords and notification channels', 'Needed to move to another nadi. Anyone with the file can read them, so keep it private.')}
+        <div><a class="btn" id="dl" download>Download</a></div>`)}
+    </div>`);
+    const secrets = $('[name=secrets]', root), dl = $('#dl', root);
+    (secrets.onchange = () => { dl.href = `/api/export?secrets=${secrets.checked}`; })();
+    const zone = $('.dropfile', root), input = $('input', zone), err = $('#err', root);
+    const read = async (file) => {
+      if (!file) return;
+      err.hidden = true; zone.classList.add('busy');
+      try {
+        if (file.size > MAX_FILE) throw new Error('This file is over 10 MB, which is more than nadi reads.');
+        let data;
+        try { data = JSON.parse(await file.text()); } catch { throw new Error('This file isn’t valid JSON. Was it saved completely?'); }
+        const r = await api('/import', { method: 'POST', body: { data, dry_run: true } });
+        if (root.contains(zone)) preview(file.name, data, r);
+      } catch (e) {
+        err.innerHTML = String(html`${ic('alert')}<span>${e.message}</span>`); err.hidden = false;
+      } finally { zone.classList.remove('busy'); input.value = ''; }
+    };
+    input.onchange = () => read(input.files[0]);
+    for (const t of ['dragover', 'dragleave', 'drop']) zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.toggle('over', t === 'dragover'); if (t === 'drop') read(e.dataTransfer.files[0]); });
+  };
+
+  const preview = (name, data, { source, notes, plan }) => {
+    const PARTS = [['monitors', 'Monitors', 'monitor'], ['channels', 'Notification channels', 'channel'], ['pages', 'Status pages', 'status page']];
+    const rows = (part, action) => plan[part].map((r, i) => ({ ...r, i })).filter((r) => r.action === action);
+    const all = (action) => PARTS.flatMap(([part]) => rows(part, action).map((r) => ({ ...r, part })));
+    const what = (r) => (r.part === 'channels' ? KINDS[r.kind]?.name || cap(r.kind || 'channel') : r.part === 'pages' ? 'Status page' : KIND_META[r.kind]?.[0] || cap(r.kind));
+    const left = all('unsupported'), here = all('exists'), some = all('add').length > 0;
+    const section = ([part, title]) => {
+      const list = rows(part, 'add');
+      return list.length ? html`<div class="tw-x"><table class="table imp"><thead><tr><th><label class="pickall"><input type="checkbox" data-all="${part}" checked>${title}</label></th><th>${part === 'monitors' ? 'Checks' : part === 'pages' ? 'Address' : 'Service'}</th>${part === 'monitors' ? raw('<th>Group</th>') : ''}</tr></thead><tbody>
+        ${list.map((r) => html`<tr><td><label><input type="checkbox" data-part="${part}" value="${r.i}" checked><span><b>${r.name}</b>${r.paused ? html` <span class="chip">${part === 'channels' ? 'Turned off' : 'Paused'}</span>` : ''}${r.notes.map((n) => html`<small class="warn">${n}</small>`)}</span></label></td>
+          <td>${part === 'monitors' ? what({ ...r, part }) : ''}${part === 'channels' ? KINDS[r.kind]?.name : ''}${r.detail ? html`<small class="mono">${bare(r.detail)}</small>` : ''}</td>${part === 'monitors' ? html`<td class="muted">${r.group}</td>` : ''}</tr>`)}</tbody></table></div>` : '';
+    };
+    root.innerHTML = String(html`<div class="page">${pageHead(`Import from ${source}`, some ? 'Nothing is added until you choose Import.' : 'There is nothing new to add from this file.', html`<button type="button" class="btn" id="other">${ic('up')}Choose another file</button>`, [[name]])}
+      ${notes.map((n) => html`<div class="note">${ic('alert')}<span>${n}</span></div>`)}
+      <form id="f">${PARTS.map(section)}
+      ${left.length ? html`${secHead(`Can’t be imported (${left.length})`)}<div class="tw-x"><table class="table imp"><tbody>${left.map((r) => html`<tr><td><b>${r.name || 'No name'}</b></td><td>${what(r)}</td><td class="muted">${r.notes[0]}</td></tr>`)}</tbody></table></div>` : ''}
+      ${here.length ? html`${secHead(`Already in nadi (${here.length})`, 'These stay as they are.')}<p class="muted already">${here.map((r) => r.name).join(', ')}</p>` : ''}
+      ${some ? html`<div class="sticky-actions"><span class="stay">${toggle('paused', false, 'Add monitors paused')}</span><button class="btn primary" id="go"></button></div>` : ''}</form></div>`);
+    const f = $('#f', root), chosen = (part) => $$(`[data-part=${part}]:checked`, f).map((x) => +x.value);
+    const paint = () => {
+      const n = PARTS.map(([part, , one]) => [chosen(part).length, one]).filter(([k]) => k);
+      for (const a of $$('[data-all]', f)) { const [k, t] = [chosen(a.dataset.all).length, $$(`[data-part=${a.dataset.all}]`, f).length]; a.checked = k === t; a.indeterminate = k > 0 && k < t; }
+      const b = $('#go', f); if (b) { b.disabled = !n.length; b.textContent = n.length ? `Import ${n.map(([k, one]) => plural(k, one)).join(', ')}` : 'Import'; }
+    };
+    paint(); scrollTo(0, 0);
+    $('#other', root).onclick = start;
+    on(f, 'change', '[data-all]', (e, a) => { for (const x of $$(`[data-part=${a.dataset.all}]`, f)) x.checked = a.checked; });
+    f.addEventListener('change', paint);
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const only = Object.fromEntries(PARTS.map(([part]) => [part, chosen(part)]));
+      const { added } = await busy($('#go', f), () => api('/import', { method: 'POST', body: { data, only, paused: $('[name=paused]', f).checked } }));
+      const done = PARTS.map(([part, , one]) => [added[part], one]).filter(([k]) => k).map(([k, one]) => plural(k, one)).join(', ');
+      toast(done ? `Imported ${done}` : 'Everything was already here');
+      go(added.monitors ? '/monitors' : added.channels ? '/integrations' : added.pages ? '/status-pages' : '/settings/import');
+    };
+  };
+  start();
 }
 
 async function viewSystem({ root }) {

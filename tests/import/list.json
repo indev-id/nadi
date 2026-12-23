@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Website",
+    "url": "https://www.example.com"
+  },
+  {
+    "url": "api.example.com/health",
+    "group": "Production",
+    "interval": 30
+  },
+  {
+    "name": "Database",
+    "type": "port",
+    "host": "db.example.com",
+    "port": 5432
+  },
+  {
+    "name": "Backup",
+    "type": "cron",
+    "interval": 86400
+  },
+  {
+    "name": "Broken",
+    "url": "ftp://files.example.com"
+  }
+]
