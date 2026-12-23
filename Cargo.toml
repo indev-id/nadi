@@ -29,7 +29,7 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 hickory-resolver = { version = "0.26", default-features = false, features = ["tokio", "system-config"] }
 surge-ping = "0.8"
 x509-parser = "0.16"
-pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 clap = { version = "4", features = ["derive", "env"] }
 argon2 = "0.5"
 rand = "0.8"
