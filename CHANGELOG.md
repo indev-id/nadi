@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Hear about it when nadi itself stops: it calls an address of your choice every minute, and the service behind it
   raises the alarm when the calls end
@@ -10,6 +10,7 @@
 - Status pages and the emails to their subscribers in Bahasa Indonesia
 - Messages to subscribers survive a restart or a crash
 - Pick healthy status codes from a list of suggestions, or type your own. A code that means nothing is refused
+- Forms say which fields are optional
 
 ## 0.2.0
 
