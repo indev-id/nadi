@@ -41,7 +41,9 @@ try:
     s,r=a('POST','/api/import',{'data':many}); ok('500 monitors in one 4 MB file',s==200 and r['added']['monitors']==500 and time.time()-t0<8,(s,str(r)[:200],time.time()-t0))
     bulk=lambda:[m for m in a('GET','/api/monitors')[1]['monitors'] if m['monitor']['group_name']=='Bulk']
     ok('imported monitors start by themselves',until(lambda:sum(m['live']['status']==1 for m in bulk())==500,45),sum(m['live']['status']==1 for m in bulk()))
-    ok('too large a file is refused',a('POST','/api/import',{'data':'x'*(11<<20)})[0]==413)
+    # One byte over the limit: with more, nadi hangs up while we still send, and the answer can get lost.
+    over={'data':'x'*((10<<20)+1-len(json.dumps({'data':''})))}
+    ok('too large a file is refused',a('POST','/api/import',over)[0]==413)
     for m in bulk(): a('DELETE',f"/api/monitors/{m['monitor']['id']}")
     # push
     s,_=C()('GET',f'{P}/api/push/{tok}?ping=99999999999999999'); s2,_=a('GET',f'/api/monitors/{jid}'); ok('huge ping is harmless',s==200 and s2==200,(s,s2))
