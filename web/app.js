@@ -1,7 +1,7 @@
 // nadi dashboard
 import {
   html, raw, esc, $, $$, on, api, reach, ApiError, store, throttle, keepFocus, passwordInput, newPassword, logoHtml, setBrand, loading, toast, modal, confirmDialog, copy, busy, st, dur, ago, until, pct, ms, dt,
-  dateOnly, clock, shortDay, toLocalInput, intervalLabel, uptimeClass, pulse, latencyChart, mountChart, dayBars, sinceOf, incidentColumns, avatar, tag, hue, dayStart, dayGroups, ic, formData, field, block, seg, toggle, cap,
+  dateOnly, clock, shortDay, toLocalInput, intervalLabel, uptimeClass, pulse, latencyChart, mountChart, dayBars, sinceOf, incidentColumns, avatar, tag, hue, dayStart, dayGroups, ic, formData, field, opt, block, seg, toggle, cap,
 } from './lib.js';
 import { menu, popup, closePopup, combo, combos, codeBlock, codeEditor } from './ui.js';
 import { sceneHtml, playScene } from './scene.js';
@@ -431,7 +431,7 @@ async function enter(path) {
 }
 function viewSetup() {
   authLayout(html`${stepper(0)}<h1>Set up nadi</h1><p class="muted">Start with your account. It's the first admin.</p>
-    <form id="f">${field('Organization', raw('<input type="text" name="site_name" placeholder="Acme Inc." autofocus>'), 'Shown on your status pages.')}
+    <form id="f">${field(opt('Organization'), raw('<input type="text" name="site_name" placeholder="Acme Inc." autofocus>'), 'Shown on your status pages.')}
     ${field('Your name', raw('<input type="text" name="name" placeholder="Your full name" required autocomplete="name">'))}
     ${field('Email', raw('<input type="email" name="email" placeholder="you@company.com" required autocomplete="email">'))}
     ${newPassword('Password', 'name="password" minlength="8" placeholder="At least 8 characters" required autocomplete="new-password"')}
@@ -497,7 +497,7 @@ function stepMonitor({ at, channels, monitors }) {
   authLayout(html`${stepper(at)}<h1>What should nadi watch?</h1><p class="muted">Start with one. ${where ? `Alerts go to ${where}.` : 'You can add alerts to it later.'}</p>
     ${doneList(monitors.map(({ monitor: m }) => html`<b>${m.name}</b><span class="good">${ic('check')}Added</span>`))}
     <form id="f">${seg('kind', [['http', 'Website or API'], ['tcp', 'Port'], ['ping', 'Ping']], 'http')}<div id="where"></div>
-      ${field('Name', raw('<input type="text" name="name" placeholder="Website" autocomplete="off">'))}
+      ${field(opt('Name'), raw('<input type="text" name="name" placeholder="Website" autocomplete="off">'))}
       ${field('Check every', seg('interval_s', [['30', '30 seconds'], ['60', '1 minute'], ['300', '5 minutes']], '60'))}
       <div id="res" class="result" role="status"></div>
       <div class="wiz-f"><button class="btn primary" id="save">Save and continue</button><button type="button" class="btn" id="test">Test</button><button type="button" class="btn ${monitors.length ? '' : 'ghost'}" id="next">${monitors.length ? 'Continue' : 'Skip for now'}</button></div></form>
@@ -1013,37 +1013,37 @@ async function viewMonitorForm({ root, params, query }) {
           <div class="grid2">${toggle('cfg.keyword_case_insensitive', c.keyword_case_insensitive, 'Ignore upper and lower case')}${toggle('cfg.keyword_invert', c.keyword_invert, 'Alert when the text is found')}</div>
         </div>
         <div ${show('json')} class="grid3">
-          ${field('Value to check', html`<input type="text" name="cfg.json_path" value="${c.json_path || ''}" placeholder="data.status" class="code">`, 'Or items[0].ok in a list')}
+          ${field(opt('Value to check'), html`<input type="text" name="cfg.json_path" value="${c.json_path || ''}" placeholder="data.status" class="code">`, 'Or items[0].ok in a list. Empty is the whole answer.')}
           ${field('Healthy when it', html`<select name="cfg.json_rule">${options(JSON_RULES, c.json_rule || 'equals')}</select>`)}
           <div id="want">${field('Expected', html`<input type="text" name="cfg.json_value" value="${c.json_value ?? ''}" placeholder="ok" class="code">`)}</div></div>
         <div ${show('dns')} class="grid3">
           ${field('Record type', html`<select name="cfg.record_type">${options(['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'CAA'].map((r) => [r, r]), c.record_type || 'A')}</select>`)}
-          ${field('Resolver', html`<input type="text" name="cfg.resolver" value="${c.resolver || ''}" placeholder="1.1.1.1" class="code">`)}
-          ${field('Expected answer', html`<input type="text" name="cfg.expected" value="${c.expected || ''}" placeholder="Any" class="code">`)}
+          ${field(opt('Resolver'), html`<input type="text" name="cfg.resolver" value="${c.resolver || ''}" placeholder="1.1.1.1" class="code">`)}
+          ${field(opt('Expected answer'), html`<input type="text" name="cfg.expected" value="${c.expected || ''}" placeholder="Any" class="code">`)}
         </div>`)}
       ${block('Name and group', 'Groups keep related monitors together and get their own summary.', html`<div class="grid2">
           ${field('Name', html`<input type="text" name="name" value="${m.name}" placeholder="Marketing site" required>`)}
-          ${field('Group', combo('groups', html`name="group_name" value="${m.group_name}" placeholder="Pick one or type a new name"`, { clear: 'No group' }))}</div>`)}
+          ${field(opt('Group'), combo('groups', html`name="group_name" value="${m.group_name}" placeholder="Pick one or type a new name"`, { clear: 'No group' }))}</div>`)}
       ${block('Schedule', 'nadi checks again quickly before it alerts anyone.', html`<div class="grid3">
           ${field('Every', html`<select name="interval_s">${options(intervals.sort((a, b) => a - b).map((s) => [s, long(s)]), m.interval_s)}</select>`)}
           ${field('Alert after', html`<select name="retries">${options([0, 1, 2, 3, 5, ...([0, 1, 2, 3, 5].includes(m.retries) ? [] : [m.retries])].map((r) => [r, r === 0 ? 'The first failure' : `${r + 1} failures in a row`]), m.retries)}</select>`)}
           <div ${show('http keyword json tls domain tcp ping dns')}>${field('Timeout, seconds', html`<input type="number" name="timeout_s" value="${m.timeout_s}" min="1" max="120">`)}</div>
-          <div ${show('push')}>${field('Grace period, seconds', html`<input type="number" name="cfg.grace_s" value="${c.grace_s ?? ''}" placeholder="${Math.round(m.interval_s / 2)}" min="5">`)}</div></div>
+          <div ${show('push')}>${field(opt('Grace period, seconds'), html`<input type="number" name="cfg.grace_s" value="${c.grace_s ?? ''}" placeholder="${Math.round(m.interval_s / 2)}" min="5">`)}</div></div>
         ${second ? html`<div ${show('http keyword json tls tcp ping dns')}>${toggle('second', c.second_location !== 'never', `Ask ${second} before an alert`, 'When it works from there, nadi waits 10 minutes before it alerts. Headers and passwords of this monitor are sent there too.')}</div>` : ''}`)}
       <div ${show('http keyword json')}>${block('Request', 'Sent with every check.', html`
           <div class="grid2">
             ${field('Method', html`<select name="cfg.method">${options(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map((x) => [x, x]), c.method || 'GET')}</select>`)}
             ${field('Healthy status codes', combo('codes', html`name="cfg.expected_status" value="${c.expected_status || '200-299'}" placeholder="200-299" class="code" spellcheck="false"`, { many: true }), 'Pick some, or type your own.')}</div>
-          ${field('Headers', codeEditor('cfg.headers', headerLines(c.headers), { lang: 'headers', label: 'Headers', placeholder: 'Authorization: Bearer …\nX-Env: production' }))}
-          ${field('Body', codeEditor('cfg.body', c.body || '', { label: 'Body', placeholder: '{ "ping": true }' }))}
+          ${field(opt('Headers'), codeEditor('cfg.headers', headerLines(c.headers), { lang: 'headers', label: 'Headers', placeholder: 'Authorization: Bearer …\nX-Env: production' }))}
+          ${field(opt('Body'), codeEditor('cfg.body', c.body || '', { label: 'Body', placeholder: '{ "ping": true }' }))}
           <details class="adv" ${raw(c.auth_user || c.follow_redirects === false ? 'open' : '')}><summary>${ic('chevron')}Sign-in and redirects</summary><div class="body">
-            <div class="grid2">${field('Basic auth user', html`<input type="text" name="cfg.auth_user" value="${c.auth_user || ''}">`)}${field('Basic auth password', passwordInput(`name="cfg.auth_pass" value="${esc(c.auth_pass || '')}" autocomplete="new-password"`))}</div>
+            <div class="grid2">${field(opt('Basic auth user'), html`<input type="text" name="cfg.auth_user" value="${c.auth_user || ''}">`)}${field(opt('Basic auth password'), passwordInput(`name="cfg.auth_pass" value="${esc(c.auth_pass || '')}" autocomplete="new-password"`))}</div>
             <div class="grid2">${toggle('cfg.follow_redirects', c.follow_redirects !== false, 'Follow redirects')}</div></div></details>`)}</div>
       <div ${show('domain')}>${block('Before it expires', 'Your channels hear about it in time to renew.', html`<div class="grid2">${field('First warning, days before', html`<input type="number" name="cfg.domain_expiry_days" value="${c.domain_expiry_days ?? 30}" min="0" max="365">`, 'Again at 7, 3 and 1 day. 0 turns it off.')}</div>`)}</div>
       <div ${show('http keyword json tls')}>${block('SSL certificate', html`<span ${show('http keyword json')}>Checked with every request to an https address, also when it redirects to another one.</span><span ${show('tls')}>Down when it has expired, isn't trusted or belongs to another address.</span>`, html`
           <div class="grid2">${field('First warning, days before it expires', html`<input type="number" name="cfg.cert_expiry_days" value="${c.cert_expiry_days ?? 14}" min="0" max="90">`, 'Again at 7, 3 and 1 day. 0 turns it off.')}</div>
           ${toggle('cfg.ignore_tls', c.ignore_tls, "Accept a certificate that browsers don't trust", 'For certificates that you signed yourself.')}`)}</div>
-      ${block('Notifications', 'Who hears about it.', channels.length ? html`<div class="checklist">${channels.map((x) => html`<label><input type="checkbox" name="channel_ids" data-multi value="${x.channel.id}" ${raw(m.channel_ids.includes(x.channel.id) ? 'checked' : '')}><span>${x.channel.name}</span><small>${KINDS[x.channel.kind]?.name || x.channel.kind}${x.channel.enabled ? '' : ', off'}</small></label>`)}</div>`
+      ${block(opt('Notifications'), 'Who hears about it.', channels.length ? html`<div class="checklist">${channels.map((x) => html`<label><input type="checkbox" name="channel_ids" data-multi value="${x.channel.id}" ${raw(m.channel_ids.includes(x.channel.id) ? 'checked' : '')}><span>${x.channel.name}</span><small>${KINDS[x.channel.kind]?.name || x.channel.kind}${x.channel.enabled ? '' : ', off'}</small></label>`)}</div>`
         : html`<div class="note">${ic('bell')}<span>No channels yet. <a href="/integrations"><b>Add Slack, a webhook or email</b></a> to get alerts.</span></div>`)}
       <div class="sticky-actions"><div id="result" class="result" role="status"></div><button type="button" class="btn" id="test">Test now</button><button class="btn primary">${editing ? 'Save changes' : 'Create monitor'}</button></div>
     </form></div>`);
@@ -1333,11 +1333,11 @@ async function viewIncidentForm({ root, params, query }) {
       ${block('What happened', editing ? 'Post status changes from the incident page instead.' : '', html`
         ${field('Title', html`<input type="text" name="title" value="${i.title}" placeholder="Elevated error rates on the API" required autofocus>`)}
         <div class="grid2">${field('Severity', seg('severity', SEV, i.severity))}${editing ? '' : field('Status', html`<select name="status">${options(ISTATUS, i.status)}</select>`)}</div>
-        ${field('Tags', tagInput(i.tags), 'Optional. Used to find and filter incidents. Only your team sees them.')}
-        ${field('Report', mdEditor('body', 'Report', i.body, '## What happened\n\n## Impact\n\n## Resolution'))}`)}
+        ${field(opt('Tags'), tagInput(i.tags), 'Used to find and filter incidents. Only your team sees them.')}
+        ${field(opt('Report'), mdEditor('body', 'Report', i.body, '## What happened\n\n## Impact\n\n## Resolution'))}`)}
       ${block('Who can see it', 'Public incidents appear on your status pages.', html`${seg('visibility', [['internal', 'Internal'], ['public', 'Public']], i.visibility)}
         ${editing ? '' : toggle('notify', true, 'Notify now', 'Your channels, and subscribers if it is public.')}`)}
-      ${block('Affected monitors', '', monitorChecklist(monitors, i.monitor_ids))}
+      ${block(opt('Affected monitors'), '', monitorChecklist(monitors, i.monitor_ids))}
       <div class="sticky-actions"><a class="btn ghost" href="${back}">Cancel</a><button class="btn primary">${editing ? 'Save changes' : 'Open incident'}</button></div></form></div>`);
   mountEditors(root); mountChecklistFilter(root); mountTags(root, known);
   $('#f', root).onsubmit = async (e) => {
@@ -1401,7 +1401,7 @@ async function viewMaintenance({ root, query }) {
     const dlg = modal(html`<form id="mf"><div class="modal-h"><h3>${m ? 'Edit maintenance' : 'Schedule maintenance'}</h3></div><div class="modal-b">
       ${field('Title', html`<input type="text" name="title" value="${x.title}" placeholder="Database upgrade" required autofocus>`)}
       <div class="grid2">${field('Starts', html`<input type="datetime-local" name="starts_at" value="${toLocalInput(x.starts_at)}" required>`)}${field('Ends', html`<input type="datetime-local" name="ends_at" value="${toLocalInput(x.ends_at)}" required>`)}</div>
-      ${field('Details', mdEditor('description', 'Details', x.description, 'What will happen and what users might notice. Markdown works here.'))}
+      ${field(opt('Details'), mdEditor('description', 'Details', x.description, 'What will happen and what users might notice. Markdown works here.'))}
       ${field('Affected monitors', monitorChecklist(monitors, x.monitor_ids))}
       ${toggle('notify', x.notify, 'Send notifications', 'When it is scheduled, starts and ends. Goes to your channels and subscribers.')}
     </div><div class="modal-f"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">${m ? 'Save' : 'Schedule'}</button></div></form>`, { wide: true });
@@ -1462,13 +1462,13 @@ async function viewPageForm({ root, params }) {
     ${pageHead(editing ? p.title : 'New status page', editing ? `/status/${p.slug}` : 'Show customers what is up and what is not.', editing ? html`<a class="btn" target="_blank" href="${href}">View page${ic('external')}</a>` : '', [[editing ? p.title : 'New']])}
     <form id="f">
       ${block('Basics', '', html`<div class="grid2">${field('Title', html`<input type="text" name="title" value="${p.title}" placeholder="Acme Status" required>`)}
-          ${field('Address', html`<input type="text" name="slug" value="${p.slug}" placeholder="acme" class="code">`, `${bare(S.auth.public_url)}/status/…`)}</div>
-        ${field('Description', html`<input type="text" name="description" value="${p.description}" placeholder="Live status of our API and dashboard.">`)}
-        ${field('Footer text', html`<input type="text" name="footer" value="${p.footer}" placeholder="Questions? support@acme.com">`, 'Shown next to the small nadi credit.')}`)}
-      ${block('Monitors', 'Sections group them under a heading.', html`<div id="items">${itemsHtml()}</div>${ro ? '' : html`<select id="add" data-placeholder aria-label="Add a monitor" style="max-width:280px"></select>`}`)}
+          ${field(opt('Address'), html`<input type="text" name="slug" value="${p.slug}" placeholder="acme" class="code">`, `${bare(S.auth.public_url)}/status/…`)}</div>
+        ${field(opt('Description'), html`<input type="text" name="description" value="${p.description}" placeholder="Live status of our API and dashboard.">`)}
+        ${field(opt('Footer text'), html`<input type="text" name="footer" value="${p.footer}" placeholder="Questions? support@acme.com">`, 'Shown next to the small nadi credit.')}`)}
+      ${block(opt('Monitors'), 'Sections group them under a heading.', html`<div id="items">${itemsHtml()}</div>${ro ? '' : html`<select id="add" data-placeholder aria-label="Add a monitor" style="max-width:280px"></select>`}`)}
       ${block('Options', '', html`${toggle('is_public', p.is_public, 'Public', 'When off, only your team can open it.')}${toggle('show_incidents', p.show_incidents, 'Show incidents', 'Open incidents and recent history.')}${toggle('allow_subscribe', p.allow_subscribe, 'Let visitors subscribe', 'They get updates by email or webhook.')}
         <div class="grid2">${field('Language', html`<select name="language">${options([['', 'Same as the other pages'], ...LANGUAGES], p.language)}</select>`, 'Also for emails to subscribers. Your own text is not translated.')}</div>`)}
-      ${ro ? '' : block('Branding', 'For this page only. Anything left empty follows the site branding.', raw('<div id="brand"></div>'))}
+      ${ro ? '' : block(opt('Branding'), 'For this page only. Anything left empty follows the site branding.', raw('<div id="brand"></div>'))}
       ${ro ? '' : html`<div class="sticky-actions">${editing ? html`<button type="button" class="btn ghost" id="del" style="margin-right:auto">${ic('trash')}Delete page</button>` : ''}<a class="btn ghost" href="/status-pages">Cancel</a><button class="btn primary">${editing ? 'Save changes' : 'Create page'}</button></div>`}
     </form>
     ${editing ? html`${secHead('Subscribers')}<div id="subs">${loading()}</div>` : ''}</div>`);
@@ -1528,7 +1528,7 @@ function mountBrand(el, initial, { site = null, title = () => S.auth.site_name }
       ${COLORS.map((c) => html`<button type="button" class="swatch" data-c="${c}" style="--sw:${c}" title="${c}" aria-label="${c}"></button>`)}
       <span class="pick"><input type="color" aria-label="Pick a color"><input type="text" class="code" data-hex placeholder="#1A73E8" maxlength="7" aria-label="Color code"></span></div>
       <span class="hint">${inherit ? 'The first swatch uses the site color from Settings. ' : ''}nadi adjusts the shade in light and dark so text always stays readable. Up, down and warning colors never change.</span></div>
-    <div class="drops">${SLOTS.map(([k, l, sub, cls]) => html`<div class="drop" data-slot="${k}"><span class="lbl">${l} <small>${sub}</small></span><div class="box ${cls}"></div>
+    <div class="drops">${SLOTS.map(([k, l, sub, cls]) => html`<div class="drop" data-slot="${k}"><span class="lbl">${site ? l : opt(l)} <small>${sub}</small></span><div class="box ${cls}"></div>
       <div class="row"><button type="button" class="btn sm" data-up>Upload</button><button type="button" class="btn sm ghost" data-clear>Remove</button><input type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp,image/gif" hidden></div></div>`)}</div>
     <span class="field"><span class="hint">SVG, PNG, JPG, WebP or GIF up to 512 KB. One logo is enough: it's used everywhere until you add the others.</span></span>
     ${toggle('__logo_only', v.logo_only, 'The logo already includes the name', 'Hides the title next to it.')}
@@ -1582,8 +1582,8 @@ function mountBrand(el, initial, { site = null, title = () => S.auth.site_name }
 }
 // ------------------------------------------------------------------ notification channels
 const KINDS = {
-  slack: { name: 'Slack', help: 'https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://hooks.slack.com/services/…'], ['mention', 'Mention on outages', 'text', '<!channel>', 'Optional. e.g. <!here>, <!subteam^S123>, <@U123>.']] },
-  webhook: { name: 'Webhook', desc: 'Any service with an HTTP API', fields: [['url', 'Endpoint URL', 'url', 'https://ops.example.com/hooks/nadi'], ['method', 'Method', 'select', ['POST', 'PUT', 'GET']], ['format', 'Message', 'select', [['nadi', "nadi's JSON"], ['json', 'My own JSON'], ['form', 'My own form fields'], ['text', 'My own text']]], ['body', 'Your message', 'body', '{\n  "text": "{{emoji}} {{title}}\\n{{message}}\\n{{url}}"\n}'], ['expect', 'The answer must contain', 'more', '"status": true', 'Optional. For services that say OK even when sending failed.'], ['secret', 'Signing secret', 'text', 'optional', 'Adds X-Nadi-Signature: sha256=HMAC(secret, timestamp + "." + body).'], ['headers', 'Extra headers', 'textarea', 'X-Api-Key: …']] },
+  slack: { name: 'Slack', help: 'https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://hooks.slack.com/services/…'], ['mention', 'Mention on outages', 'text', '<!channel>', 'Such as <!here>, <!subteam^S123> or <@U123>.', true]] },
+  webhook: { name: 'Webhook', desc: 'Any service with an HTTP API', fields: [['url', 'Endpoint URL', 'url', 'https://ops.example.com/hooks/nadi'], ['method', 'Method', 'select', ['POST', 'PUT', 'GET']], ['format', 'Message', 'select', [['nadi', "nadi's JSON"], ['json', 'My own JSON'], ['form', 'My own form fields'], ['text', 'My own text']]], ['body', 'Your message', 'body', '{\n  "text": "{{emoji}} {{title}}\\n{{message}}\\n{{url}}"\n}'], ['expect', 'The answer must contain', 'more', '"status": true', 'For services that say OK even when sending failed.', true], ['secret', 'Signing secret', 'text', 'A long random text', 'Adds X-Nadi-Signature: sha256=HMAC(secret, timestamp + "." + body).', true], ['headers', 'Extra headers', 'textarea', 'X-Api-Key: …', '', true]] },
   email: { name: 'Email', desc: 'Via your SMTP server', fields: [['to', 'Recipients', 'text', 'oncall@acme.com, cto@acme.com', 'Separate addresses with commas. Set up the mail server in Settings, Email.']] },
   discord: { name: 'Discord', help: 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks', desc: 'Channel webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://discord.com/api/webhooks/…']] },
   telegram: { name: 'Telegram', help: 'https://core.telegram.org/bots/tutorial', desc: 'Bot message', fields: [['bot_token', 'Bot token', 'text', '123456:ABC-DEF…'], ['chat_id', 'Chat ID', 'text', '-1001234567890']] },
@@ -1593,7 +1593,7 @@ const KINDS = {
   rocketchat: { name: 'Rocket.Chat', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://chat.example.com/hooks/…']] },
   pagerduty: { name: 'PagerDuty', help: 'https://docs.pagerduty.com/incident-management/services/services-and-integrations', desc: 'Events API v2 · auto-resolves', fields: [['routing_key', 'Integration / routing key', 'text', 'R0123…']] },
   opsgenie: { name: 'Opsgenie', desc: 'Alerts API · auto-closes', fields: [['api_key', 'API key', 'text', ''], ['region', 'Region', 'select', ['us', 'eu']]] },
-  ntfy: { name: 'ntfy', help: 'https://docs.ntfy.sh/', desc: 'Push to phone & desktop', fields: [['server', 'Server', 'url', 'https://ntfy.sh'], ['topic', 'Topic', 'text', 'acme-alerts'], ['token', 'Access token', 'text', 'optional']] },
+  ntfy: { name: 'ntfy', help: 'https://docs.ntfy.sh/', desc: 'Push to phone & desktop', fields: [['server', 'Server', 'url', 'https://ntfy.sh', '', true], ['topic', 'Topic', 'text', 'acme-alerts'], ['token', 'Access token', 'text', 'tk_…', '', true]] },
   gotify: { name: 'Gotify', desc: 'Self-hosted push', fields: [['server', 'Server', 'url', 'https://gotify.example.com'], ['token', 'App token', 'text', '']] },
   pushover: { name: 'Pushover', desc: 'Mobile push', fields: [['user_key', 'User key', 'text', ''], ['app_token', 'App token', 'text', '']] },
 };
@@ -1601,7 +1601,7 @@ const KINDS = {
 const kindLogo = (k) => html`<span class="klogo" aria-hidden="true">${k === 'webhook' || k === 'email' || !KINDS[k] ? ic(k === 'email' ? 'mail' : 'code') : html`<img src="/assets/channels/${k}.${k === 'google_chat' ? 'png' : 'svg'}" alt="">`}</span>`;
 
 /** The settings of one kind of channel. `brief` leaves out the advanced ones. */
-const channelFields = (kind, cfg, { brief = false } = {}) => KINDS[kind].fields.filter((f) => !brief || !(['textarea', 'body', 'more'].includes(f[2]) || f[0] === 'format')).map(([key, label, type, ph, hint]) => field(label,
+const channelFields = (kind, cfg, { brief = false } = {}) => KINDS[kind].fields.filter((f) => !brief || !(['textarea', 'body', 'more'].includes(f[2]) || f[0] === 'format')).map(([key, label, type, ph, hint, spare]) => field(spare ? opt(label) : label,
   type === 'select' ? html`<select name="cfg.${key}">${options(ph.map((o) => [o].flat().length > 1 ? o : [o, o]), cfg[key] || [ph[0]].flat()[0])}</select>`
     : type === 'body' ? codeEditor(`cfg.${key}`, cfg[key] || '', { placeholder: ph, label })
     : type === 'textarea' ? codeEditor(`cfg.${key}`, headerLines(cfg[key]), { lang: 'headers', placeholder: ph, label })
@@ -1748,8 +1748,8 @@ async function viewTeam({ root }) {
   const teamForm = (t) => {
     const m = modal(html`<form id="tf"><div class="modal-h"><h3>${t ? `Edit ${t.name}` : 'New team'}</h3></div><div class="modal-b">
       <div class="grid2">${field('Name', html`<input type="text" name="name" value="${t?.name || ''}" placeholder="Platform" required autofocus>`)}${field('Gives role', roleSelect('role', t?.role || 'editor'))}</div>
-      ${field('Description', html`<input type="text" name="description" value="${t?.description || ''}" placeholder="On-call engineers">`)}
-      ${field('Members', html`<div class="checklist">${users.map((u) => html`<label><input type="checkbox" name="member_ids" data-multi value="${u.id}" ${raw(t?.member_ids.includes(u.id) ? 'checked' : '')}><span>${u.name}</span><small>${u.email}</small></label>`)}</div>`)}
+      ${field(opt('Description'), html`<input type="text" name="description" value="${t?.description || ''}" placeholder="On-call engineers">`)}
+      ${field(opt('Members'), html`<div class="checklist">${users.map((u) => html`<label><input type="checkbox" name="member_ids" data-multi value="${u.id}" ${raw(t?.member_ids.includes(u.id) ? 'checked' : '')}><span>${u.name}</span><small>${u.email}</small></label>`)}</div>`)}
     </div><div class="modal-f"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">${t ? 'Save changes' : 'Create team'}</button></div></form>`);
     $('#tf', m.el).onsubmit = async (e) => { e.preventDefault(); const b = formData(e.target); b.member_ids ||= []; await busy(e.target.querySelector('.btn.primary'), () => api(t ? `/teams/${t.id}` : '/teams', { method: t ? 'PUT' : 'POST', body: b })); m.close(); toast('Team saved'); again(root); };
   };
@@ -1836,11 +1836,11 @@ const saveBar = raw('<div class="sticky-actions"><button class="btn primary">Sav
 async function viewGeneral({ root }) {
   const d = await adminSettings(), s = d.settings;
   root.innerHTML = String(html`<div class="page">${pageHead('General', 'Your organization, addresses and how long history is kept.')}<form id="f">
-    ${block('Organization', 'Shown in the dashboard, on status pages and in emails.', field('Name', html`<input type="text" name="site_name" value="${s.site_name}">`))}
+    ${block('Organization', 'Shown in the dashboard, on status pages and in emails.', field(opt('Name'), html`<input type="text" name="site_name" value="${s.site_name}" placeholder="nadi">`))}
     ${block('Language', 'For status pages and the emails to their subscribers. A page can have its own.', field('Status pages', html`<select name="language">${options(LANGUAGES, s.language)}</select>`))}
     ${block('Addresses', 'Used to build links in alerts and emails. Leave empty to detect them.', html`
-      ${field('Dashboard', html`<input type="url" name="base_url" value="${s.base_url}" placeholder="${d.effective_base_url}" class="code">`, 'Can be private.')}
-      ${field('Status pages', html`<input type="url" name="public_url" value="${s.public_url}" placeholder="${d.effective_public_url}" class="code">`, 'Must be reachable by your visitors.')}`)}
+      ${field(opt('Dashboard'), html`<input type="url" name="base_url" value="${s.base_url}" placeholder="${d.effective_base_url}" class="code">`, 'Can be private.')}
+      ${field(opt('Status pages'), html`<input type="url" name="public_url" value="${s.public_url}" placeholder="${d.effective_public_url}" class="code">`, 'Must be reachable by your visitors.')}`)}
     ${block('Incidents', '', toggle('auto_incidents', s.auto_incidents, 'Open incidents automatically', 'When a monitor goes down, nadi opens an internal incident and resolves it on recovery.'))}
     ${block('History', 'Daily uptime is kept for 400 days either way.', field('Keep every check for', html`<select name="retention_days">${options([...new Set([7, 14, 30, 60, 90, 180, 365, s.retention_days])].sort((a, b) => a - b).map((n) => [n, plural(n, 'day')]), s.retention_days)}</select>`))}
     ${block('Updates', '', toggle('check_updates', s.check_updates, 'Look for new versions', 'nadi asks GitHub once a day and shows admins a “New” badge. Nothing about your server or monitors is sent.'))}
@@ -1855,12 +1855,12 @@ async function viewReliability({ root }) {
   const d = await adminSettings(), s = d.settings;
   const last = (c, fine) => (c ? html`<p class="lastcall ${c.error ? 'bad' : 'ok'}">${ic(c.error ? 'alert' : 'check')}<span>${c.error ? c.error : fine}, ${ago(c.at)}</span></p>` : '');
   root.innerHTML = String(html`<div class="page">${pageHead('Reliability', 'Who notices when nadi stops, and who confirms an outage before you are woken up.')}<form id="f">
-    ${block('When nadi itself stops', 'nadi can’t report that its own server went down. It calls an address every minute instead, and whoever is behind it raises the alarm when the calls stop.', html`
+    ${block(opt('When nadi itself stops'), 'nadi can’t report that its own server went down. It calls an address every minute instead, and whoever is behind it raises the alarm when the calls stop.', html`
       ${field('Address to call', html`<input type="url" name="heartbeat_url" value="${s.heartbeat_url}" placeholder="https://hc-ping.com/your-code" class="code" autocomplete="off">`, 'From a service such as Healthchecks.io, or a Heartbeat monitor in a nadi on another server.')}
       <div class="row wrap"><button type="button" class="btn" data-try="heartbeat">Test</button>${last(d.last_sign_of_life, 'Called')}</div>`)}
-    ${block('Second location', 'Another nadi checks too before you get an alert. When it works from there, the problem is probably your server’s network, so nadi waits 10 minutes first.', html`
+    ${block(opt('Second location'), 'Another nadi checks too before you get an alert. When it works from there, the problem is probably your server’s network, so nadi waits 10 minutes first.', html`
       <div class="grid2">${field('Address of the other nadi', html`<input type="url" name="location_url" value="${s.location_url}" placeholder="https://nadi-sg.example.com" class="code" autocomplete="off">`)}
-        ${field('What to call it', html`<input type="text" name="location_name" value="${s.location_name}" placeholder="Singapore">`)}</div>
+        ${field(opt('What to call it'), html`<input type="text" name="location_name" value="${s.location_name}" placeholder="Singapore">`)}</div>
       ${field('Key', passwordInput(`name="location_key" placeholder="${d.location_key_set ? 'Saved. Type to replace it.' : 'nadi_loc_…'}" autocomplete="new-password"`), 'Create it there, under Settings, Reliability. Only addresses on the public internet are checked from the second location.')}
       <div class="row wrap"><button type="button" class="btn" data-try="location">Test</button>${last(d.last_second_opinion, 'Answered')}</div>`)}
     ${saveBar}</form>
@@ -1905,8 +1905,8 @@ async function viewEmail({ root }) {
     ${block('Mail server', 'Any SMTP provider works.', html`
       <div class="grid2">${field('Host', html`<input type="text" name="smtp_host" value="${s.smtp_host}" placeholder="smtp.postmarkapp.com" class="code">`)}
         <div class="grid2">${field('Port', html`<input type="number" name="smtp_port" value="${s.smtp_port}">`)}${field('Security', html`<select name="smtp_security">${options([['starttls', 'STARTTLS'], ['tls', 'TLS'], ['none', 'None']], s.smtp_security)}</select>`)}</div></div>
-      <div class="grid2">${field('Username', html`<input type="text" name="smtp_user" value="${s.smtp_user}" autocomplete="off">`)}
-        ${field('Password', passwordInput(`name="smtp_pass" placeholder="${d.smtp_pass_set ? 'Saved. Type to replace it.' : ''}" autocomplete="new-password"`))}</div>
+      <div class="grid2">${field(opt('Username'), html`<input type="text" name="smtp_user" value="${s.smtp_user}" autocomplete="off">`)}
+        ${field(opt('Password'), passwordInput(`name="smtp_pass" placeholder="${d.smtp_pass_set ? 'Saved. Type to replace it.' : ''}" autocomplete="new-password"`))}</div>
       ${field('Send from', html`<input type="text" name="smtp_from" value="${s.smtp_from}" placeholder="Acme Status &lt;status@acme.com&gt;">`)}`)}
     ${block('Try it', 'Save first, then send yourself a message.', html`<div class="row"><input type="email" id="testto" aria-label="Send the test to" value="${me().email}"><button type="button" class="btn" id="testmail">Send test</button></div>`)}
     ${saveBar}</form></div>`);
