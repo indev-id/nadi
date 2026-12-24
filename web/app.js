@@ -32,7 +32,7 @@ const routes = [
   ['/maintenance', viewMaintenance], ['/status-pages', viewPages], ['/status-pages/new', viewPageForm], ['/status-pages/:id', viewPageForm],
   ['/integrations', viewChannels],
   ['/settings/profile', viewProfile], ['/settings/api', viewApi], ['/settings/team', viewTeam], ['/settings/general', viewGeneral],
-  ['/settings/branding', viewBranding], ['/settings/email', viewEmail], ['/settings/system', viewSystem], ['/settings/import', viewTransfer],
+  ['/settings/branding', viewBranding], ['/settings/email', viewEmail], ['/settings/reliability', viewReliability], ['/settings/system', viewSystem], ['/settings/import', viewTransfer],
 ];
 // Addresses from before settings had its own area.
 const moved = () => ({ '/forgot-password': '/', '/account': '/settings/profile', '/api': '/settings/api', '/team': '/settings/team', '/settings': can('admin') ? '/settings/general' : '/settings/profile' });
@@ -338,7 +338,7 @@ function paintNav() {
   nav.innerHTML = String(settings ? html`
     <a class="back" href="/" data-name="Back">${ic('back')}<span class="t">Settings</span></a>
     <h2><span>You</span></h2>${link('/settings/profile', 'user', 'Profile')}${link('/settings/api', 'code', 'API and MCP')}
-    <h2><span>${hasOwnName() ? S.auth.site_name : 'Workspace'}</span></h2>${can('admin') ? html`${link('/settings/general', 'settings', 'General')}${link('/settings/branding', 'palette', 'Branding')}${link('/settings/email', 'mail', 'Email')}` : ''}
+    <h2><span>${hasOwnName() ? S.auth.site_name : 'Workspace'}</span></h2>${can('admin') ? html`${link('/settings/general', 'settings', 'General')}${link('/settings/branding', 'palette', 'Branding')}${link('/settings/email', 'mail', 'Email')}${link('/settings/reliability', 'shield', 'Reliability')}` : ''}
     ${link('/settings/team', 'users', 'Team')}${can('editor') ? link('/settings/import', 'swap', 'Import and export') : ''}${can('admin') ? link('/settings/system', 'server', 'System') : ''}`
     : html`${link('/', 'dashboard', 'Dashboard')}${link('/monitors', 'monitor', 'Monitors', 'nav-monitors')}${link('/incidents', 'incident', 'Incidents', 'nav-incidents')}${link('/maintenance', 'wrench', 'Maintenance')}
     ${link('/status-pages', 'globe', 'Status pages')}${link('/integrations', 'bell', 'Notifications')}${link('/settings', 'settings', 'Settings')}`);
@@ -347,7 +347,7 @@ function paintNav() {
 
 const SECTIONS = [
   ['/settings/profile', 'user', 'Profile'], ['/settings/api', 'code', 'API and MCP'], ['/settings/general', 'settings', 'General'], ['/settings/branding', 'palette', 'Branding'],
-  ['/settings/email', 'mail', 'Email'], ['/settings/team', 'users', 'Team'], ['/settings/system', 'server', 'System'], ['/settings/import', 'swap', 'Import and export'],
+  ['/settings/email', 'mail', 'Email'], ['/settings/reliability', 'shield', 'Reliability'], ['/settings/team', 'users', 'Team'], ['/settings/system', 'server', 'System'], ['/settings/import', 'swap', 'Import and export'],
   ['/incidents', 'incident', 'Incidents'], ['/maintenance', 'wrench', 'Maintenance'], ['/status-pages', 'globe', 'Status pages'], ['/integrations', 'bell', 'Notifications'], ['/monitors', 'monitor', 'Monitors'], ['/', 'dashboard', 'Dashboard'],
 ];
 // Each section keeps one color, on its active menu item and in the header bar.
@@ -681,7 +681,8 @@ async function viewDashboard({ root }) {
     const STATES = [['up', 'Up'], ['pending', 'Degraded'], ['down', 'Down'], ['maint', 'Maintenance'], ['paused', 'Paused'], ['unknown', 'Pending']].map(([k, l]) => [k, l, n(k)]).filter((x) => x[2]);
     const trouble = [...list.filter((m) => key(m) === 'down'), ...list.filter((m) => key(m) === 'pending')].sort((x, y) => (key(x) === key(y) ? sinceOf(y.live, y.status) - sinceOf(x.live, x.status) : 0));
     const crit = open.filter((x) => x.incident.severity === 'critical').length;
-    const certs = list.filter((m) => m.live.cert_expires_at).map((m) => ({ m, days: Math.floor((m.live.cert_expires_at - Date.now()) / 86400000) })).sort((x, y) => x.days - y.days);
+    const expires = (m) => m.live.domain?.expires_at || m.live.cert_expires_at;
+    const certs = list.filter(expires).map((m) => ({ m, days: Math.floor((expires(m) - Date.now()) / 86400000) })).sort((x, y) => x.days - y.days);
     const slowest = list.filter((m) => m.avg_latency_24h != null && m.status !== -2).sort((x, y) => y.avg_latency_24h - x.avg_latency_24h).slice(0, 6);
     const next = [...maintNow, ...mt.maintenance.filter((m) => m.state === 'scheduled').sort((x, y) => x.starts_at - y.starts_at)];
     const up24 = mean(list.map((m) => m.uptime_24h));
@@ -718,8 +719,8 @@ async function viewDashboard({ root }) {
       <div class="cols even">
         <div>${secHead('Slowest monitors', 'Average response, 24 hours')}
           ${slowest.length ? html`<div class="hbars">${slowest.map((m) => html`<a href="/monitors/${m.monitor.id}"><span>${m.monitor.name}</span><b>${ms(m.avg_latency_24h)}</b><i><u style="width:${Math.max(1, (m.avg_latency_24h / Math.max(1, slowest[0].avg_latency_24h)) * 100).toFixed(1)}%"></u></i></a>`)}</div>` : blank('bars', { slim: true, text: 'Response times are compared here after the first successful checks.' })}</div>
-        <div>${secHead('Certificates', 'Next to expire')}
-          ${certs.length ? html`<ul class="events go">${certs.slice(0, 5).map(({ m, days }) => line(`/monitors/${m.monitor.id}`, days < 7 ? 'down' : days < 21 ? 'pending' : 'up', m.monitor.name, dateOnly(m.live.cert_expires_at), html`<em class="${days < 7 ? 'bad' : days < 21 ? 'warn' : ''}">${days < 0 ? 'Expired' : plural(days, 'day')}</em>`))}</ul>` : blank('events', { slim: true, text: 'Monitor an https address and nadi tracks when its certificate expires.' })}</div>
+        <div>${secHead('Expiring next', 'Certificates and domain names')}
+          ${certs.length ? html`<ul class="events go">${certs.slice(0, 5).map(({ m, days }) => line(`/monitors/${m.monitor.id}`, days < 7 ? 'down' : days < 21 ? 'pending' : 'up', m.monitor.name, `${m.live.domain ? 'Domain name' : 'Certificate'}, ${dateOnly(expires(m))}`, html`<em class="${days < 7 ? 'bad' : days < 21 ? 'warn' : ''}">${days < 0 ? 'Expired' : plural(days, 'day')}</em>`))}</ul>` : blank('events', { slim: true, text: 'Monitor an https address or a domain name, and nadi tracks when it expires.' })}</div>
       </div></div>`);
     paintChart();
   };
@@ -738,7 +739,9 @@ async function viewDashboard({ root }) {
 const KIND_META = {
   http: ['HTTP', 'globe', 'Requests a URL and checks the status code and response time.'],
   keyword: ['Keyword', 'search', 'Requests a page and checks that it contains, or lacks, some text.'],
+  json: ['JSON', 'code', 'Requests an API and checks one value in the answer, such as status being ok.'],
   tls: ['SSL', 'lock', 'Watches the SSL certificate of a website, mail server or any other port, and warns before it expires.'],
+  domain: ['Domain', 'tag', 'Watches when the registration of a domain name expires, and warns before it does.'],
   tcp: ['TCP', 'link', 'Opens a connection to a host and port. Good for databases and caches.'],
   ping: ['Ping', 'heart', 'Sends an ICMP echo to a host.'],
   dns: ['DNS', 'server', 'Resolves a record and can compare the answer.'],
@@ -771,7 +774,7 @@ async function viewMonitors({ root, query }) {
       <span class="name"><b>${mon.name}</b><small>${KIND_META[mon.kind]?.[0] || mon.kind}, ${mon.kind === 'push' ? `expected every ${intervalLabel(mon.interval_s)}` : bare(mon.target)}</small></span>
       <span class="c-p">${pulse(l.recent, 40)}</span>
       <span class="v c-u ${quietUptime(m.uptime_24h)}">${pct(m.uptime_24h)}</span>
-      <span class="v ${word ? `st ${k}` : ''}" title="${l.last_check ? `Checked ${ago(l.last_check)}` : ''}">${word ? st(m.status).label : mon.kind === 'push' ? 'On time' : ms(l.latency_ms)}</span>
+      <span class="v ${word ? `st ${k}` : ''}" title="${l.last_check ? `Checked ${ago(l.last_check)}` : ''}">${word ? st(m.status).label : mon.kind === 'push' ? 'On time' : mon.kind === 'domain' ? (l.domain ? `${plural(Math.floor((l.domain.expires_at - Date.now()) / 86400000), 'day')} left` : '—') : ms(l.latency_ms)}</span>
       ${can('editor') ? html`<button type="button" class="icon-btn more" data-more="${mon.id}" aria-label="Actions for ${mon.name}">${ic('more')}</button>` : html`<span></span>`}</a>`;
   };
   // What a group needs you to know, without opening it.
@@ -882,8 +885,9 @@ async function viewMonitor({ root, params }) {
     }
   };
   const draw = () => {
-    const m = d.monitor, s = st(d.status), l = d.live, stx = d.stats, web = m.kind === 'http' || m.kind === 'keyword', troubled = ['down', 'pending'].includes(s.key);
+    const m = d.monitor, s = st(d.status), l = d.live, stx = d.stats, web = ['http', 'keyword', 'json'].includes(m.kind), timed = !['push', 'domain'].includes(m.kind), troubled = ['down', 'pending'].includes(s.key);
     const certDays = l.cert_expires_at ? Math.floor((l.cert_expires_at - Date.now()) / 86400000) : null;
+    const domainDays = l.domain ? Math.floor((l.domain.expires_at - Date.now()) / 86400000) : null;
     const forLabel = { 0: 'Down for', 1: 'Up for', [-2]: 'Paused for' }[d.status] || `${s.label} for`;
     const fact = (k, v, note = '', cls = '') => html`<div><dt>${k}</dt><dd class="${cls}">${v}${note ? html`<small title="${note}">${note}</small>` : ''}</dd></div>`;
     root.innerHTML = String(html`<div class="page">
@@ -896,14 +900,15 @@ async function viewMonitor({ root, params }) {
           ${web ? html`<a href="${m.target}" target="_blank" rel="noopener">${bare(m.target)}</a>` : m.kind === 'push' ? '' : html`<span>${m.target}</span>`}
           <span>${m.kind === 'push' ? `Expects a heartbeat every ${intervalLabel(m.interval_s)}` : `${KIND_META[m.kind][0]} check every ${intervalLabel(m.interval_s)}`}</span></div>${troubled && l.message ? html`<p class="why">${l.message}</p>` : ''}</header>
       <dl class="facts">
-        ${fact(forLabel, dur(Date.now() - sinceOf(l, d.status)), troubled || m.kind === 'tls' ? '' : l.message || '')}
-        ${m.kind === 'push' ? fact('Last heartbeat', l.last_check ? ago(l.last_check) : '—') : fact('Response, 24h', ms(stx.avg_latency_24h), stx.min_latency_24h != null ? `${Math.round(stx.min_latency_24h)} to ${ms(stx.max_latency_24h)}` : '')}
+        ${fact(forLabel, dur(Date.now() - sinceOf(l, d.status)), troubled || ['tls', 'domain'].includes(m.kind) ? '' : l.message || '')}
+        ${m.kind === 'push' ? fact('Last heartbeat', l.last_check ? ago(l.last_check) : '—') : m.kind === 'domain' ? fact('Registration', domainDays == null ? '—' : domainDays < 0 ? 'Expired' : plural(domainDays, 'day'), l.domain ? `${domainDays < 0 ? 'on' : 'until'} ${dateOnly(l.domain.expires_at)}` : 'no date published', domainDays == null ? '' : domainDays < 7 ? 'bad' : domainDays < 30 ? 'warn' : '') : fact('Response, 24h', ms(stx.avg_latency_24h), stx.min_latency_24h != null ? `${Math.round(stx.min_latency_24h)} to ${ms(stx.max_latency_24h)}` : '')}
         ${[['Uptime, 24h', stx.uptime_24h], ['7 days', stx.uptime_7d], ['30 days', stx.uptime_30d], ['90 days', stx.uptime_90d]].map(([k, v]) => fact(k, pct(v), '', quietUptime(v)))}
         ${certDays != null ? fact('SSL certificate', certDays < 0 ? 'Expired' : plural(certDays, 'day'), `${certDays < 0 ? 'on' : 'until'} ${dateOnly(l.cert_expires_at)}`, certDays < 7 ? 'bad' : certDays < 21 ? 'warn' : '') : ''}
       </dl>
       ${m.kind === 'push' && d.push_url ? html`${secHead('Heartbeat URL', `Call it every ${intervalLabel(m.interval_s)}. nadi alerts when the calls stop.`)}
         ${codeBlock(`# at the end of your job\ncurl -fsS -m 10 --retry 3 "${d.push_url}"\n\n# report a failure yourself\ncurl -fsS "${d.push_url}?status=down&msg=disk+full"`, 'bash', { title: 'Shell', copyText: `curl -fsS -m 10 --retry 3 "${d.push_url}"` })}` : ''}
-      ${m.kind === 'push' ? '' : html`${secHead('Response time', '', seg('range', RANGES, String(range)))}<div id="chart">${chart ? '' : loading()}</div>`}
+      ${l.domain?.registrar ? html`${secHead('Domain name')}<ul class="events certs"><li><span class="dot ${domainDays < 7 ? 'down' : domainDays < 30 ? 'pending' : 'up'}"></span><div class="m"><b>${m.target}</b><span>Registered at ${l.domain.registrar}</span></div><span class="t">${dateOnly(l.domain.expires_at)}</span></li></ul>` : ''}
+      ${timed ? html`${secHead('Response time', '', seg('range', RANGES, String(range)))}<div id="chart">${chart ? '' : loading()}</div>` : ''}
       ${l.certs?.length ? html`${secHead('SSL certificate', l.certs.length > 1 ? 'nadi watches every address on the way to the last one.' : '')}
         <ul class="events certs">${l.certs.map((x) => { const n = Math.floor((x.expires_at - Date.now()) / 86400000), k = n < 7 ? 'bad' : n < 21 ? 'warn' : ''; return html`<li><span class="dot ${{ bad: 'down', warn: 'pending' }[k] || 'up'}"></span>
           <div class="m"><b>${x.host}</b><span>Issued by ${x.issuer}</span><span>Valid for ${x.names.slice(0, 4).join(', ')}${x.names.length > 4 ? ` and ${x.names.length - 4} more` : ''}</span></div>
@@ -920,7 +925,7 @@ async function viewMonitor({ root, params }) {
     paintChart();
   };
   draw();
-  if (d.monitor.kind !== 'push') loadChart();
+  if ($('#chart', root)) loadChart();
   const resized = () => debounce('chart', paintChart, 120);
   addEventListener('resize', resized);
 
@@ -934,7 +939,7 @@ async function viewMonitor({ root, params }) {
     if (act === 'test') {
       const { name, kind, target, timeout_s, config } = d.monitor;
       const r = await busy(b, () => api('/monitors/test', { method: 'POST', body: { name, kind, target, timeout_s, config } }));
-      toast(`${r.ok ? 'Up' : 'Down'}: ${r.message}${r.latency_ms != null ? `, ${ms(r.latency_ms)}` : ''}`, r.ok ? 'ok' : 'err');
+      toast(`${verdict(r)}: ${r.message}${r.latency_ms != null ? `, ${ms(r.latency_ms)}` : ''}`, r.ok ? 'ok' : 'err');
     }
   });
   const remove = async () => {
@@ -963,10 +968,14 @@ async function viewMonitor({ root, params }) {
     }
     if (!root.isConnected) return;
     const y = scrollY; keepFocus(root, draw); scrollTo(0, y);
-    if (range <= 24 && d.monitor.kind !== 'push') loadChart();
+    if (range <= 24 && $('#chart', root)) loadChart();
   }, { on: { beat: mine, monitor: mine, incident: true }, gap: 600, every: 60000 });
   return () => { fresh.stop(); removeEventListener('resize', resized); };
 }
+
+const verdict = (r) => (r.ok ? 'Up' : r.unsure ? 'Not sure' : 'Down');
+const STATUS_CODES = [['200-299', 'Any success'], ['300-399', 'Any redirect'], ['4xx', 'Any refusal'], ['5xx', 'Any server error'], ['200', 'OK'], ['201', 'Created'], ['202', 'Accepted'], ['204', 'No content'], ['301', 'Moved permanently'], ['302', 'Moved for now'], ['304', 'Not modified'], ['307', 'Temporary redirect'], ['308', 'Permanent redirect'], ['400', 'Bad request'], ['401', 'Sign-in needed'], ['403', 'Forbidden'], ['404', 'Not found'], ['405', 'Method not allowed'], ['410', 'Gone'], ['418', "I'm a teapot"], ['422', 'Unprocessable'], ['429', 'Too many requests'], ['500', 'Internal error'], ['502', 'Bad gateway'], ['503', 'Unavailable'], ['504', 'Gateway timeout']];
+const JSON_RULES = [['equals', 'is'], ['not_equals', 'is not'], ['contains', 'contains'], ['greater', 'is more than'], ['at_least', 'is at least'], ['less', 'is less than'], ['at_most', 'is at most'], ['exists', 'is there']];
 
 const headerLines = (h) => (typeof h === 'string' ? h : Object.entries(h || {}).map(([k, v]) => `${k}: ${v}`).join('\n'));
 const options = (list, value) => list.map(([v, l]) => html`<option value="${v}" ${raw(v === value ? 'selected' : '')}>${l}</option>`);
@@ -974,32 +983,39 @@ const options = (list, value) => list.map(([v, l]) => html`<option value="${v}" 
 async function viewMonitorForm({ root, params, query }) {
   if (!can('editor')) throw Object.assign(new Error("Viewers can't edit monitors"), { status: 403 });
   const editing = !!params.id;
-  const [{ channels }, { monitors }, existing] = await Promise.all([api('/channels'), api('/monitors'), editing ? api(`/monitors/${params.id}`) : null]);
+  const [{ channels }, { monitors, second_location: second }, existing] = await Promise.all([api('/channels'), api('/monitors'), editing ? api(`/monitors/${params.id}`) : null]);
   const m = existing?.monitor || { kind: 'http', name: '', target: '', interval_s: 60, timeout_s: 10, retries: 1, group_name: query.get('group') || '', config: {}, channel_ids: channels.filter((c) => c.channel.is_default).map((c) => c.channel.id) };
   const c = m.config || {};
-  const intervals = [30, 60, 120, 180, 300, 600, 900, 1800, 3600];
+  const intervals = [30, 60, 120, 180, 300, 600, 900, 1800, 3600, 21600, 43200, 86400];
   if (!intervals.includes(m.interval_s)) intervals.push(m.interval_s);
-  const long = (s) => (s % 3600 === 0 ? plural(s / 3600, 'hour') : s % 60 === 0 ? plural(s / 60, 'minute') : plural(s, 'second'));
+  const long = (s) => (s === 86400 ? '1 day' : s % 3600 === 0 ? plural(s / 3600, 'hour') : s % 60 === 0 ? plural(s / 60, 'minute') : plural(s, 'second'));
   const show = (kinds) => raw(`data-kinds="${kinds}"`);
   const groups = new Map();
   for (const x of monitors) if (x.monitor.group_name) groups.set(x.monitor.group_name, (groups.get(x.monitor.group_name) || 0) + 1);
   combos.groups = () => [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([v, n]) => ({ v, note: plural(n, 'monitor') }));
+
+  combos.codes = () => STATUS_CODES.map(([v, note]) => ({ v, note }));
 
   root.innerHTML = String(html`<div class="page">
     ${pageHead(editing ? `Edit ${m.name}` : 'New monitor', editing ? '' : 'Checks start as soon as you save.', '', editing ? [[m.name, `/monitors/${m.id}`], ['Edit']] : [['New']])}
     <form id="f" autocomplete="off">
       ${block('What to check', html`<span id="kdesc"></span>`, html`
         <div class="seg" role="radiogroup" aria-label="Type">${Object.entries(KIND_META).map(([k, [label, ico]]) => html`<label><input type="radio" name="kind" value="${k}" ${raw(k === m.kind ? 'checked' : '')}><span>${ic(ico)}${label}</span></label>`)}</div>
-        <div ${show('http keyword')}>${field('URL', html`<input type="url" name="target" value="${['http', 'keyword'].includes(m.kind) ? m.target : ''}" placeholder="https://example.com/health" class="code" required>`)}</div>
+        <div ${show('http keyword json')}>${field('URL', html`<input type="url" name="target" value="${['http', 'keyword', 'json'].includes(m.kind) ? m.target : ''}" placeholder="https://example.com/health" class="code" required>`)}</div>
         <div ${show('tls')} class="grid2">
           ${field('Host, and port if it is not 443', html`<input type="text" name="target" value="${m.kind === 'tls' ? m.target : ''}" placeholder="mail.example.com:465" class="code" required>`)}
           ${field('SSL starts', html`<select name="cfg.starttls">${options([['auto', 'Automatically, from the port'], ['none', 'Right away'], ['smtp', 'After STARTTLS, SMTP'], ['imap', 'After STARTTLS, IMAP'], ['pop3', 'After STLS, POP3'], ['postgres', 'After SSLRequest, PostgreSQL']], c.starttls || 'auto')}</select>`)}</div>
         <div ${show('tcp')}>${field('Host and port', html`<input type="text" name="target" value="${m.kind === 'tcp' ? m.target : ''}" placeholder="db.internal:5432" class="code" required>`)}</div>
+        <div ${show('domain')}>${field('Domain name', html`<input type="text" name="target" value="${m.kind === 'domain' ? m.target : ''}" placeholder="example.com" class="code" required>`, 'nadi asks the public registry. Some, such as .de and .eu, do not publish the date.')}</div>
         <div ${show('ping dns')}>${field('Hostname or IP', html`<input type="text" name="target" value="${['ping', 'dns'].includes(m.kind) ? m.target : ''}" placeholder="example.com" class="code" required>`)}</div>
         <div ${show('keyword')} class="stack">
           ${field('Text to look for', html`<input type="text" name="cfg.keyword" value="${c.keyword || ''}" placeholder="All systems go">`)}
           <div class="grid2">${toggle('cfg.keyword_case_insensitive', c.keyword_case_insensitive, 'Ignore upper and lower case')}${toggle('cfg.keyword_invert', c.keyword_invert, 'Alert when the text is found')}</div>
         </div>
+        <div ${show('json')} class="grid3">
+          ${field('Value to check', html`<input type="text" name="cfg.json_path" value="${c.json_path || ''}" placeholder="data.status" class="code">`, 'Or items[0].ok in a list')}
+          ${field('Healthy when it', html`<select name="cfg.json_rule">${options(JSON_RULES, c.json_rule || 'equals')}</select>`)}
+          <div id="want">${field('Expected', html`<input type="text" name="cfg.json_value" value="${c.json_value ?? ''}" placeholder="ok" class="code">`)}</div></div>
         <div ${show('dns')} class="grid3">
           ${field('Record type', html`<select name="cfg.record_type">${options(['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'CAA'].map((r) => [r, r]), c.record_type || 'A')}</select>`)}
           ${field('Resolver', html`<input type="text" name="cfg.resolver" value="${c.resolver || ''}" placeholder="1.1.1.1" class="code">`)}
@@ -1011,20 +1027,22 @@ async function viewMonitorForm({ root, params, query }) {
       ${block('Schedule', 'nadi checks again quickly before it alerts anyone.', html`<div class="grid3">
           ${field('Every', html`<select name="interval_s">${options(intervals.sort((a, b) => a - b).map((s) => [s, long(s)]), m.interval_s)}</select>`)}
           ${field('Alert after', html`<select name="retries">${options([0, 1, 2, 3, 5, ...([0, 1, 2, 3, 5].includes(m.retries) ? [] : [m.retries])].map((r) => [r, r === 0 ? 'The first failure' : `${r + 1} failures in a row`]), m.retries)}</select>`)}
-          <div ${show('http keyword tls tcp ping dns')}>${field('Timeout, seconds', html`<input type="number" name="timeout_s" value="${m.timeout_s}" min="1" max="120">`)}</div>
-          <div ${show('push')}>${field('Grace period, seconds', html`<input type="number" name="cfg.grace_s" value="${c.grace_s ?? ''}" placeholder="${Math.round(m.interval_s / 2)}" min="5">`)}</div></div>`)}
-      <div ${show('http keyword')}>${block('Request', 'Sent with every check.', html`
+          <div ${show('http keyword json tls domain tcp ping dns')}>${field('Timeout, seconds', html`<input type="number" name="timeout_s" value="${m.timeout_s}" min="1" max="120">`)}</div>
+          <div ${show('push')}>${field('Grace period, seconds', html`<input type="number" name="cfg.grace_s" value="${c.grace_s ?? ''}" placeholder="${Math.round(m.interval_s / 2)}" min="5">`)}</div></div>
+        ${second ? html`<div ${show('http keyword json tls tcp ping dns')}>${toggle('second', c.second_location !== 'never', `Ask ${second} before an alert`, 'When it works from there, nadi waits 10 minutes before it alerts. Headers and passwords of this monitor are sent there too.')}</div>` : ''}`)}
+      <div ${show('http keyword json')}>${block('Request', 'Sent with every check.', html`
           <div class="grid2">
             ${field('Method', html`<select name="cfg.method">${options(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map((x) => [x, x]), c.method || 'GET')}</select>`)}
-            ${field('Healthy status codes', html`<input type="text" name="cfg.expected_status" value="${c.expected_status || '200-299'}" class="code">`, 'Ranges and lists work: 200-299, 301, 4xx')}</div>
+            ${field('Healthy status codes', combo('codes', html`name="cfg.expected_status" value="${c.expected_status || '200-299'}" placeholder="200-299" class="code" spellcheck="false"`, { many: true }), 'Pick some, or type your own.')}</div>
           ${field('Headers', codeEditor('cfg.headers', headerLines(c.headers), { lang: 'headers', label: 'Headers', placeholder: 'Authorization: Bearer …\nX-Env: production' }))}
           ${field('Body', codeEditor('cfg.body', c.body || '', { label: 'Body', placeholder: '{ "ping": true }' }))}
           <details class="adv" ${raw(c.auth_user || c.follow_redirects === false ? 'open' : '')}><summary>${ic('chevron')}Sign-in and redirects</summary><div class="body">
             <div class="grid2">${field('Basic auth user', html`<input type="text" name="cfg.auth_user" value="${c.auth_user || ''}">`)}${field('Basic auth password', passwordInput(`name="cfg.auth_pass" value="${esc(c.auth_pass || '')}" autocomplete="new-password"`))}</div>
             <div class="grid2">${toggle('cfg.follow_redirects', c.follow_redirects !== false, 'Follow redirects')}</div></div></details>`)}</div>
-      <div ${show('http keyword tls')}>${block('SSL certificate', html`<span ${show('http keyword')}>Checked with every request to an https address, also when it redirects to another one.</span><span ${show('tls')}>Down when it has expired, isn't trusted or belongs to another address.</span>`, html`<div class="grid2">
-          ${field('Warn before it expires', html`<input type="number" name="cfg.cert_expiry_days" value="${c.cert_expiry_days ?? 14}" min="0" max="90">`, 'Days before, and again at 7, 3 and 1. 0 turns it off.')}
-          ${toggle('cfg.ignore_tls', c.ignore_tls, "Accept one that browsers don't trust", 'For certificates that you signed yourself.')}</div>`)}</div>
+      <div ${show('domain')}>${block('Before it expires', 'Your channels hear about it in time to renew.', html`<div class="grid2">${field('First warning, days before', html`<input type="number" name="cfg.domain_expiry_days" value="${c.domain_expiry_days ?? 30}" min="0" max="365">`, 'Again at 7, 3 and 1 day. 0 turns it off.')}</div>`)}</div>
+      <div ${show('http keyword json tls')}>${block('SSL certificate', html`<span ${show('http keyword json')}>Checked with every request to an https address, also when it redirects to another one.</span><span ${show('tls')}>Down when it has expired, isn't trusted or belongs to another address.</span>`, html`
+          <div class="grid2">${field('First warning, days before it expires', html`<input type="number" name="cfg.cert_expiry_days" value="${c.cert_expiry_days ?? 14}" min="0" max="90">`, 'Again at 7, 3 and 1 day. 0 turns it off.')}</div>
+          ${toggle('cfg.ignore_tls', c.ignore_tls, "Accept a certificate that browsers don't trust", 'For certificates that you signed yourself.')}`)}</div>
       ${block('Notifications', 'Who hears about it.', channels.length ? html`<div class="checklist">${channels.map((x) => html`<label><input type="checkbox" name="channel_ids" data-multi value="${x.channel.id}" ${raw(m.channel_ids.includes(x.channel.id) ? 'checked' : '')}><span>${x.channel.name}</span><small>${KINDS[x.channel.kind]?.name || x.channel.kind}${x.channel.enabled ? '' : ', off'}</small></label>`)}</div>`
         : html`<div class="note">${ic('bell')}<span>No channels yet. <a href="/integrations"><b>Add Slack, a webhook or email</b></a> to get alerts.</span></div>`)}
       <div class="sticky-actions"><div id="result" class="result" role="status"></div><button type="button" class="btn" id="test">Test now</button><button class="btn primary">${editing ? 'Save changes' : 'Create monitor'}</button></div>
@@ -1040,15 +1058,18 @@ async function viewMonitorForm({ root, params, query }) {
       $$('input,select,textarea', el).forEach((i) => (i.disabled = !vis));
     });
     $('#test', root).hidden = kind === 'push';
+    $('#want', root).style.visibility = form.elements['cfg.json_rule'].value === 'exists' ? 'hidden' : '';
+    for (const o of form.elements.interval_s.options) o.hidden = kind === 'domain' && +o.value < 3600;
   };
   sync();
-  let paced = editing; // a certificate changes slowly, so once an hour is plenty unless the user chose something
+  let setting = false, paced = editing; // a certificate changes slowly, so once an hour is plenty unless the user chose something
   form.addEventListener('change', (e) => {
-    if (e.target.name === 'interval_s') paced = true;
+    if (e.target.name === 'interval_s' && !setting) paced = true;
+    if (e.target.name === 'cfg.json_rule') sync();
     if (e.target.name !== 'kind') return;
     sync();
-    const every = form.elements.interval_s, want = e.target.value === 'tls' ? '3600' : '60';
-    if (!paced && every.value !== want) { every.value = want; every.dispatchEvent(new Event('change')); }
+    const every = form.elements.interval_s, want = { tls: '3600', domain: '86400' }[e.target.value] || '60';
+    if ((!paced || every.selectedOptions[0].hidden) && every.value !== want) { setting = true; every.value = want; every.dispatchEvent(new Event('change')); setting = false; }
   });
   // Suggest a name from the target until the user types one.
   const nameEl = form.elements.name;
@@ -1067,13 +1088,14 @@ async function viewMonitorForm({ root, params, query }) {
     }
     out.interval_s = +out.interval_s; out.retries = +out.retries; out.timeout_s = +(out.timeout_s || 10);
     if (out.kind === 'push') out.target = '';
+    if ('second' in out) { delete config.second_location; if (!out.second) config.second_location = 'never'; delete out.second; }
     return { ...out, config };
   };
   $('#test', root).onclick = async (e) => {
     const body = payload(); body.name ||= 'Test';
     const r = await busy(e.currentTarget, () => api('/monitors/test', { method: 'POST', body })), el = $('#result', root);
     el.className = `result ${r.ok ? 'ok' : 'bad'}`;
-    el.innerHTML = String(html`${ic(r.ok ? 'check' : 'alert')}<span>${r.ok ? 'Up' : 'Down'}: ${r.message}${r.latency_ms != null ? `, ${ms(r.latency_ms)}` : ''}</span>`);
+    el.innerHTML = String(html`${ic(r.ok ? 'check' : 'alert')}<span>${verdict(r)}: ${r.message}${r.latency_ms != null ? `, ${ms(r.latency_ms)}` : ''}</span>`);
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -1423,7 +1445,7 @@ async function viewPageForm({ root, params }) {
   const editing = !!params.id;
   if (!editing && !can('editor')) throw Object.assign(new Error("Viewers can't add status pages"), { status: 403 });
   const [{ monitors }, existing] = await Promise.all([api('/monitors'), editing ? api(`/pages/${params.id}`) : null]);
-  const p = existing?.page || { title: hasOwnName() ? S.auth.site_name : '', slug: '', description: '', is_public: true, show_incidents: true, allow_subscribe: true, footer: '', monitors: [] };
+  const p = existing?.page || { title: hasOwnName() ? S.auth.site_name : '', slug: '', description: '', is_public: true, show_incidents: true, allow_subscribe: true, footer: '', language: '', monitors: [] };
   let items = p.monitors.map((x) => ({ ...x }));
   const names = new Map(monitors.map((m) => [m.monitor.id, m]));
   const ro = !can('editor');
@@ -1444,7 +1466,8 @@ async function viewPageForm({ root, params }) {
         ${field('Description', html`<input type="text" name="description" value="${p.description}" placeholder="Live status of our API and dashboard.">`)}
         ${field('Footer text', html`<input type="text" name="footer" value="${p.footer}" placeholder="Questions? support@acme.com">`, 'Shown next to the small nadi credit.')}`)}
       ${block('Monitors', 'Sections group them under a heading.', html`<div id="items">${itemsHtml()}</div>${ro ? '' : html`<select id="add" data-placeholder aria-label="Add a monitor" style="max-width:280px"></select>`}`)}
-      ${block('Options', '', html`${toggle('is_public', p.is_public, 'Public', 'When off, only your team can open it.')}${toggle('show_incidents', p.show_incidents, 'Show incidents', 'Open incidents and recent history.')}${toggle('allow_subscribe', p.allow_subscribe, 'Let visitors subscribe', 'They get updates by email or webhook.')}`)}
+      ${block('Options', '', html`${toggle('is_public', p.is_public, 'Public', 'When off, only your team can open it.')}${toggle('show_incidents', p.show_incidents, 'Show incidents', 'Open incidents and recent history.')}${toggle('allow_subscribe', p.allow_subscribe, 'Let visitors subscribe', 'They get updates by email or webhook.')}
+        <div class="grid2">${field('Language', html`<select name="language">${options([['', 'Same as the other pages'], ...LANGUAGES], p.language)}</select>`, 'Also for emails to subscribers. Your own text is not translated.')}</div>`)}
       ${ro ? '' : block('Branding', 'For this page only. Anything left empty follows the site branding.', raw('<div id="brand"></div>'))}
       ${ro ? '' : html`<div class="sticky-actions">${editing ? html`<button type="button" class="btn ghost" id="del" style="margin-right:auto">${ic('trash')}Delete page</button>` : ''}<a class="btn ghost" href="/status-pages">Cancel</a><button class="btn primary">${editing ? 'Save changes' : 'Create page'}</button></div>`}
     </form>
@@ -1814,6 +1837,7 @@ async function viewGeneral({ root }) {
   const d = await adminSettings(), s = d.settings;
   root.innerHTML = String(html`<div class="page">${pageHead('General', 'Your organization, addresses and how long history is kept.')}<form id="f">
     ${block('Organization', 'Shown in the dashboard, on status pages and in emails.', field('Name', html`<input type="text" name="site_name" value="${s.site_name}">`))}
+    ${block('Language', 'For status pages and the emails to their subscribers. A page can have its own.', field('Status pages', html`<select name="language">${options(LANGUAGES, s.language)}</select>`))}
     ${block('Addresses', 'Used to build links in alerts and emails. Leave empty to detect them.', html`
       ${field('Dashboard', html`<input type="url" name="base_url" value="${s.base_url}" placeholder="${d.effective_base_url}" class="code">`, 'Can be private.')}
       ${field('Status pages', html`<input type="url" name="public_url" value="${s.public_url}" placeholder="${d.effective_public_url}" class="code">`, 'Must be reachable by your visitors.')}`)}
@@ -1822,6 +1846,45 @@ async function viewGeneral({ root }) {
     ${block('Updates', '', toggle('check_updates', s.check_updates, 'Look for new versions', 'nadi asks GitHub once a day and shows admins a “New” badge. Nothing about your server or monitors is sent.'))}
     ${saveBar}</form></div>`);
   saveOn(root, $('#f', root), (b) => ({ ...b, retention_days: +b.retention_days }));
+}
+
+const LANGUAGES = [['en', 'English'], ['id', 'Bahasa Indonesia']];
+
+/** What guards nadi itself: someone who notices when it stops, and a second pair of eyes. */
+async function viewReliability({ root }) {
+  const d = await adminSettings(), s = d.settings;
+  const last = (c, fine) => (c ? html`<p class="lastcall ${c.error ? 'bad' : 'ok'}">${ic(c.error ? 'alert' : 'check')}<span>${c.error ? c.error : fine}, ${ago(c.at)}</span></p>` : '');
+  root.innerHTML = String(html`<div class="page">${pageHead('Reliability', 'Who notices when nadi stops, and who confirms an outage before you are woken up.')}<form id="f">
+    ${block('When nadi itself stops', 'nadi can’t report that its own server went down. It calls an address every minute instead, and whoever is behind it raises the alarm when the calls stop.', html`
+      ${field('Address to call', html`<input type="url" name="heartbeat_url" value="${s.heartbeat_url}" placeholder="https://hc-ping.com/your-code" class="code" autocomplete="off">`, 'From a service such as Healthchecks.io, or a Heartbeat monitor in a nadi on another server.')}
+      <div class="row wrap"><button type="button" class="btn" data-try="heartbeat">Test</button>${last(d.last_sign_of_life, 'Called')}</div>`)}
+    ${block('Second location', 'Another nadi checks too before you get an alert. When it works from there, the problem is probably your server’s network, so nadi waits 10 minutes first.', html`
+      <div class="grid2">${field('Address of the other nadi', html`<input type="url" name="location_url" value="${s.location_url}" placeholder="https://nadi-sg.example.com" class="code" autocomplete="off">`)}
+        ${field('What to call it', html`<input type="text" name="location_name" value="${s.location_name}" placeholder="Singapore">`)}</div>
+      ${field('Key', passwordInput(`name="location_key" placeholder="${d.location_key_set ? 'Saved. Type to replace it.' : 'nadi_loc_…'}" autocomplete="new-password"`), 'Create it there, under Settings, Reliability. Only addresses on the public internet are checked from the second location.')}
+      <div class="row wrap"><button type="button" class="btn" data-try="location">Test</button>${last(d.last_second_opinion, 'Answered')}</div>`)}
+    ${saveBar}</form>
+    ${block('Check for another nadi', 'Make this nadi the second location of another one. The key only allows checks: nobody can see or change anything here with it.', html`<div id="mine"></div>`)}</div>`);
+  saveOn(root, $('#f', root));
+  const mine = (on_, made) => {
+    $('#mine', root).innerHTML = String(made ? html`<div class="stack">
+        ${field('Address', html`<div class="copyline"><code>${made.url}</code><button type="button" class="icon-btn" data-cp="${made.url}" aria-label="Copy">${ic('copy')}</button></div>`)}
+        ${field('Key', html`<div class="copyline"><code>${made.key}</code><button type="button" class="icon-btn" data-cp="${made.key}" aria-label="Copy">${ic('copy')}</button></div>`, 'Copy it now. It is not shown again.')}</div>`
+      : html`<div class="row wrap"><button type="button" class="btn" data-key>${on_ ? 'Create a new key' : 'Create key'}</button>${on_ ? html`<button type="button" class="btn ghost" data-key-off>Turn off</button><span class="muted">Another nadi can check from here.</span>` : ''}</div>`);
+  };
+  mine(d.location_for_others_set);
+  on(root, 'click', '[data-key]', async (e, b) => {
+    if (d.location_for_others_set && !(await confirmDialog({ title: 'Create a new key?', body: 'The old key stops working right away.', confirm: 'Create key', danger: false }))) return;
+    const made = await busy(b, () => api('/settings/location-key', { method: 'POST' }));
+    d.location_for_others_set = true; mine(true, made);
+  });
+  on(root, 'click', '[data-key-off]', async (e, b) => { await busy(b, () => api('/settings/location-key', { method: 'DELETE' })); d.location_for_others_set = false; mine(false); toast('Turned off'); });
+  on(root, 'click', '[data-try]', async (e, b) => {
+    const f = $('#f', root).elements, which = b.dataset.try;
+    const body = which === 'heartbeat' ? { url: f.heartbeat_url.value } : { url: f.location_url.value, key: f.location_key.value };
+    const r = await busy(b, () => api(`/settings/test-${which}`, { method: 'POST', body }));
+    r.ok ? toast(which === 'heartbeat' ? 'It answered' : 'The other nadi answered and accepts the key') : toast(r.error, 'err');
+  });
 }
 
 async function viewBranding({ root }) {
@@ -1854,7 +1917,7 @@ async function viewEmail({ root }) {
 
 // ------------------------------------------------------------------ settings: import and export
 // Uptime Kuma 2 has no backup button, so its file comes straight from the database.
-const KUMA_COLS = 'id,name,type,active,parent,url,method,hostname,port,interval,timeout,maxretries,keyword,invert_keyword,ignore_tls,upside_down,maxredirects,accepted_statuscodes_json,dns_resolve_type,dns_resolve_server,push_token,headers,body,http_body_encoding,auth_method,basic_auth_user,basic_auth_pass,proxy_id,conditions';
+const KUMA_COLS = 'id,name,type,active,parent,url,method,hostname,port,interval,timeout,maxretries,keyword,invert_keyword,ignore_tls,upside_down,maxredirects,accepted_statuscodes_json,json_path,json_path_operator,expected_value,dns_resolve_type,dns_resolve_server,push_token,headers,body,http_body_encoding,auth_method,basic_auth_user,basic_auth_pass,proxy_id,conditions';
 const jsonRows = (table, cols) => `(SELECT json_group_array(json_object(${cols.split(',').map((c) => `'${c}',${c}`).join(',')})) FROM ${table})`;
 const KUMA_SQL = `SELECT json_object('monitorList',${jsonRows('monitor', KUMA_COLS)},'notificationList',${jsonRows('notification', 'id,name,active,is_default,config')},'monitorNotification',${jsonRows('monitor_notification', 'monitor_id,notification_id')})`;
 const SOURCES = [

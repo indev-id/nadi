@@ -124,13 +124,20 @@ function mountSelect(sel) {
 }
 
 // ---------------------------------------------------------------- combobox (pick an existing value or type a new one)
-/** Suggestion sources by name: () => [{ v, note }]. */
+/** Suggestion sources by name: () => [{ v, note }]. With `many`, the field holds a list with commas: picking adds to it or takes out again. */
 export const combos = {};
-export const combo = (source, attrs, { clear = '' } = {}) => html`<div class="combo"><input type="text" ${raw(attrs)} data-combo="${source}" data-clear="${clear}" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off">${ic('updown')}</div>`;
+export const combo = (source, attrs, { clear = '', many = false } = {}) => html`<div class="combo"><input type="text" ${raw(attrs)} data-combo="${source}" ${raw(many ? 'data-many' : '')} data-clear="${clear}" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off">${ic('updown')}</div>`;
 
 function mountCombo(inp) {
   inp.dataset.on = '';
-  let p = null, items = [], at = -1;
+  let p = null, items = [], at = -1, typing = false;
+  const many = inp.dataset.many !== undefined, parts = () => inp.value.split(',').map((x) => x.trim()).filter(Boolean);
+  const buildMany = (filter) => {
+    const all = combos[inp.dataset.combo]?.() || [], has = parts(), n = filter ? inp.value.split(',').pop().trim().toLowerCase() : '';
+    typing = !!n;
+    items = all.filter((o) => !n || o.v.toLowerCase().startsWith(n) || o.note.toLowerCase().includes(n)).map((o) => ({ v: o.v, label: o.v, note: o.note, on: has.includes(o.v) }));
+    at = -1; // what was typed counts, so Enter only picks what the arrows chose
+  };
   const build = (filter) => {
     const cur = inp.value.trim(), n = filter ? cur.toLowerCase() : '';
     const all = (combos[inp.dataset.combo]?.() || []);
@@ -141,7 +148,7 @@ function mountCombo(inp) {
   };
   const paint = () => { if (!items.length) return p?.close(); if (!p) return; p.el.innerHTML = String(optionList(items, at)); pointAt(inp, at); p.place(); };
   const show = (filter) => {
-    build(filter);
+    (many ? buildMany : build)(filter);
     if (!items.length) return p?.close();
     if (!p) {
       p = popup(inp, '', { match: true, cls: 'list', onClose: () => { p = null; pointAt(inp, -1, false); } });
@@ -150,14 +157,21 @@ function mountCombo(inp) {
     }
     paint();
   };
-  const choose = (i) => { const o = items[i]; if (!o) return; inp.value = o.v; p?.close(); inp.dispatchEvent(new Event('input', { bubbles: true })); p?.close(); inp.dispatchEvent(new Event('change', { bubbles: true })); };
+  const chooseMany = (i) => {
+    const o = items[i]; if (!o) return;
+    const has = parts(); if (typing) has.pop();
+    inp.value = (has.includes(o.v) ? has.filter((x) => x !== o.v) : [...has, o.v]).join(', ');
+    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+    inp.setSelectionRange(inp.value.length, inp.value.length); show(false); at = items.findIndex((x) => x.v === o.v); markActive(p.el, at); pointAt(inp, at);
+  };
+  const choose = (i) => { if (many) return chooseMany(i); const o = items[i]; if (!o) return; inp.value = o.v; p?.close(); inp.dispatchEvent(new Event('input', { bubbles: true })); p?.close(); inp.dispatchEvent(new Event('change', { bubbles: true })); };
   inp.addEventListener('click', () => { if (!p) show(false); });
   inp.addEventListener('input', (e) => { if (e.isTrusted) show(true); });
   inp.addEventListener('blur', () => p?.close());
   inp.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault(); if (!p) return show(false);
-      at = (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; markActive(p.el, at); pointAt(inp, at);
+      at = at < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; markActive(p.el, at); pointAt(inp, at);
     } else if (e.key === 'Enter' && p) { e.preventDefault(); at >= 0 ? choose(at) : p.close(); }
   });
 }

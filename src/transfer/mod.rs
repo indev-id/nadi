@@ -82,7 +82,7 @@ fn export_json(c: &Connection, secrets: bool) -> Result<Value, AppError> {
         let p = p.with_monitors(c)?;
         pages.push(json!({
             "slug": p.slug, "title": p.title, "description": p.description, "is_public": p.is_public, "show_incidents": p.show_incidents,
-            "allow_subscribe": p.allow_subscribe, "footer": p.footer, "accent": p.brand.accent, "monitors": p.monitors,
+            "allow_subscribe": p.allow_subscribe, "footer": p.footer, "accent": p.brand.accent, "language": p.language, "monitors": p.monitors,
         }));
     }
     Ok(json!({
@@ -357,8 +357,8 @@ fn apply(c: &Connection, f: File, plan: &Plan, only: Option<&Only>, all_paused: 
             brand = Brand::default();
         }
         c.execute(
-            "INSERT INTO status_pages(slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-            params![p.slug, p.title, p.description, p.is_public, p.show_incidents, p.allow_subscribe, p.footer, serde_json::to_string(&brand)?, now],
+            "INSERT INTO status_pages(slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,language,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            params![p.slug, p.title, p.description, p.is_public, p.show_incidents, p.allow_subscribe, p.footer, serde_json::to_string(&brand)?, p.language, now],
         )?;
         let id = c.last_insert_rowid();
         let shown: Vec<PageMonitor> =

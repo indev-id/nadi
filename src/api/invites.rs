@@ -98,7 +98,7 @@ pub async fn create(State(app): State<AppState>, u: CurrentUser, Json(i): Json<I
         let text = format!("{} invited you. Open the link to choose your password. It works for {TTL_DAYS} days.", u.name);
         let url = format!("{}{path}", app.base_url());
         let alert = Alert::new("invite", &title, &text, "info").url(url.clone());
-        let html = email::render(&alert, &s.site_name, &s.brand, &app.public_url(), None);
+        let html = email::render(&alert, &s.site_name, &s.brand, &app.public_url(), None, crate::lang::Lang::En);
         let text = format!("{text}\n\n{url}");
         match email::send(&s, &[to], &email::Mail { subject: &title, text: &text, html: &html, unsubscribe: None }).await {
             Ok(()) => emailed = true,

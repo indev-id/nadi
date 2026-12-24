@@ -2,6 +2,8 @@
 //! state transitions → alerts / auto-incidents, maintenance and retention tickers.
 
 pub mod checks;
+pub mod domain;
+pub mod json_value;
 pub mod state;
 pub mod tls;
 
@@ -14,7 +16,8 @@ use checks::{CheckResult, Checker};
 use futures_util::FutureExt;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
-use state::{Beat, CertWarning, Change, Day, Slot, RECENT_CAP};
+use domain::Registration;
+use state::{Beat, Change, ExpiryWarning, Day, Slot, RECENT_CAP};
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -25,10 +28,15 @@ use tokio::sync::{mpsc, oneshot};
 /// its recovery, and editing a monitor at the wrong moment can't lose an alert.
 pub enum ChangeOp {
     Status { monitor: Arc<Monitor>, at: i64, change: Change, message: String },
-    Cert { monitor: Arc<Monitor>, warning: CertWarning, cert: tls::Cert },
+    Expiring { monitor: Arc<Monitor>, warning: ExpiryWarning, what: Expiring },
     /// Look for outages nobody reacted to. Handled here, so a reminder can't overtake the recovery.
     Remind,
     Flush(oneshot::Sender<()>),
+}
+
+pub enum Expiring {
+    Cert(tls::Cert),
+    Domain(Registration),
 }
 
 /// What the database remembers about a monitor from before a restart.
@@ -103,7 +111,7 @@ pub async fn start(app: &AppState) -> anyhow::Result<()> {
             let mut out = Vec::new();
             for m in Monitor::load_all(c)? {
                 let mut live = Past::load(c, m.id, now)?.into_live();
-                live.cert_warned = warned.get(&m.id).copied();
+                live.expiry_warned = warned.get(&m.id).copied();
                 if m.paused {
                     live.status = PAUSED;
                 }
@@ -215,20 +223,40 @@ async fn run_monitor(app: AppState, m: Arc<Monitor>, delay: Duration, mut stop: 
         }
     }
 
+    // Registries are not made for being asked every few minutes.
+    let slowest = Duration::from_secs(if m.kind == "domain" { 1800 } else { 600 });
     or_stop!(tokio::time::sleep(delay));
     let checker = Checker::new(&m);
+    // Since when only this server has the problem, and not the second location.
+    let mut alone_since = None;
     loop {
         let began = tokio::time::Instant::now();
         // One broken check must not end the monitoring of this service.
-        let res = or_stop!(AssertUnwindSafe(checker.check(&m)).catch_unwind()).unwrap_or_else(|_| {
+        let mut res = or_stop!(AssertUnwindSafe(checker.check(&m)).catch_unwind()).unwrap_or_else(|_| {
             tracing::error!(monitor = m.id, "the check crashed");
             CheckResult::down("nadi could not run this check. Please report it with the server log")
         });
+        if res.ok {
+            alone_since = None;
+        } else if !res.unsure && about_to_alert(&app, &m) {
+            or_stop!(crate::elsewhere::second_opinion(&app, &m, &mut res, &mut alone_since));
+        }
         let status = process_result(&app, &m, res, m.retries).await;
         // Re-check sooner while we're confirming a failure.
-        let wait = if status == Some(PENDING) { (interval / 3).max(Duration::from_secs(10)) } else { interval };
+        let wait = if status == Some(PENDING) { (interval / 3).clamp(Duration::from_secs(10), slowest) } else { interval };
         or_stop!(tokio::time::sleep(wait.saturating_sub(began.elapsed()).max(Duration::from_secs(1))));
     }
+}
+
+/// How many days before a certificate or domain name expires to say so.
+fn warn_days(m: &Monitor) -> i64 {
+    if m.kind == "domain" { m.cfg_i64("domain_expiry_days").unwrap_or(30) } else { m.cfg_i64("cert_expiry_days").unwrap_or(14) }
+}
+
+/// Whether one more failure would make this an outage.
+fn about_to_alert(app: &AppState, m: &Monitor) -> bool {
+    !app.maintenance.read().contains(&m.id)
+        && app.live.read().get(&m.id).is_some_and(|l| l.status != PAUSED && l.outage.is_none() && i64::from(l.fails) + 1 > m.retries)
 }
 
 /// Apply a result: update live state, store it, tell open dashboards, and queue what changed. Returns the new status,
@@ -239,15 +267,16 @@ pub async fn process_result(app: &AppState, m: &Arc<Monitor>, res: CheckResult, 
     let done = {
         let mut live = app.live.write();
         let l = live.get_mut(&m.id).filter(|l| l.status != PAUSED)?;
-        let done = l.apply(now, &res, retries, in_maintenance, m.cfg_i64("cert_expiry_days").unwrap_or(14));
+        let done = l.apply(now, &res, retries, in_maintenance, warn_days(m));
         // Queued under the lock, so two results at once can't swap places.
         if let Some(change) = done.change {
             let _ = app.changes.send(ChangeOp::Status { monitor: m.clone(), at: now, change, message: res.message.clone() });
         }
         done
     };
-    if let (Some(warning), Some(cert)) = (done.cert, tls::soonest(&res.certs)) {
-        let _ = app.changes.send(ChangeOp::Cert { monitor: m.clone(), warning, cert: cert.clone() });
+    let what = tls::soonest(&res.certs).cloned().map(Expiring::Cert).or(res.domain.clone().map(Expiring::Domain));
+    if let (Some(warning), Some(what)) = (done.expiry, what) {
+        let _ = app.changes.send(ChangeOp::Expiring { monitor: m.clone(), warning, what });
     }
     app.emit(json!({ "type": "beat", "id": m.id, "s": done.status, "l": res.latency_ms, "t": now, "msg": res.message }));
     let _ = app.writer.send(WriteOp::Beat { monitor_id: m.id, ts: now, status: done.status, latency_ms: res.latency_ms, message: res.message }).await;
@@ -259,7 +288,7 @@ pub async fn change_loop(app: AppState, mut rx: mpsc::UnboundedReceiver<ChangeOp
     while let Some(op) = rx.recv().await {
         match op {
             ChangeOp::Status { monitor, at, change, message } => on_change(&app, &monitor, at, change, message).await,
-            ChangeOp::Cert { monitor, warning, cert } => on_cert(&app, &monitor, warning, cert).await,
+            ChangeOp::Expiring { monitor, warning, what } => on_expiring(&app, &monitor, warning, what).await,
             ChangeOp::Remind => remind(&app).await,
             ChangeOp::Flush(done) => {
                 let _ = done.send(());
@@ -268,7 +297,7 @@ pub async fn change_loop(app: AppState, mut rx: mpsc::UnboundedReceiver<ChangeOp
     }
 }
 
-async fn on_cert(app: &AppState, m: &Monitor, w: CertWarning, cert: tls::Cert) {
+async fn on_expiring(app: &AppState, m: &Monitor, w: ExpiryWarning, what: Expiring) {
     let id = m.id;
     let saved = app
         .db
@@ -278,7 +307,7 @@ async fn on_cert(app: &AppState, m: &Monitor, w: CertWarning, cert: tls::Cert) {
         })
         .await;
     let channels = saved.unwrap_or_else(|e| {
-        tracing::error!(monitor = id, "could not store the certificate warning: {e}");
+        tracing::error!(monitor = id, "could not store the expiry warning: {e}");
         m.channel_ids.clone()
     });
     let when = match w.days_left {
@@ -287,14 +316,21 @@ async fn on_cert(app: &AppState, m: &Monitor, w: CertWarning, cert: tls::Cert) {
         1 => "expires in 1 day".to_string(),
         n => format!("expires in {n} days"),
     };
-    let alert = Alert::new(
-        "monitor.cert_expiring",
-        format!("SSL certificate for {} {when}", m.name),
-        format!("The certificate of {} is valid until {}. It was issued by {}.", cert.host, crate::util::fmt_date(w.expires_at), cert.issuer),
-        "warning",
-    )
+    let until = crate::util::fmt_date(w.expires_at);
+    let (key, title, message) = match what {
+        Expiring::Cert(c) => (
+            "cert",
+            format!("SSL certificate for {} {when}", m.name),
+            format!("The certificate of {} is valid until {until}. It was issued by {}.", c.host, c.issuer),
+        ),
+        Expiring::Domain(r) => {
+            let at = if r.registrar.is_empty() { "your registrar".into() } else { r.registrar };
+            ("domain", format!("The domain name {} {when}", m.target), format!("It is registered until {until}. Renew it at {at}, or make sure that it renews by itself."))
+        }
+    };
+    let alert = Alert::new(&format!("monitor.{key}_expiring"), title, message, "warning")
     .monitor(m.summary())
-    .dedup(format!("nadi-cert-{id}"))
+    .dedup(format!("nadi-{key}-{id}"))
     .url(format!("{}/monitors/{id}", app.base_url()));
     notify::send(app, &channels, alert).await;
 }

@@ -351,7 +351,7 @@ async fn deliver_email(app: &AppState, ch: &Channel, a: &Alert, only: &[String])
         only.to_vec()
     };
     let settings = app.settings.read().clone();
-    let html = email::render(a, &app.site_name(), &settings.brand, &app.public_url(), None);
+    let html = email::render(a, &app.site_name(), &settings.brand, &app.public_url(), None, crate::lang::Lang::En);
     let text = format!("{}\n\n{}\n\n{}", a.title, a.message, link);
     email::send(&settings, &to, &email::Mail { subject: &format!("{} {}", a.emoji(), a.title), text: &text, html: &html, unsubscribe: None }).await
 }

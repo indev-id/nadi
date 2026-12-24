@@ -140,8 +140,10 @@ start it.
 
 ## Watch nadi
 
-If nadi itself stops, nobody tells you. Let something outside look at it, for example a free hosted check or
-a second nadi:
+nadi can't tell you that its own server stopped. Let it call an address every minute, so that someone outside notices the
+silence: [When nadi itself stops](configuration.md#when-nadi-itself-stops). It works behind a firewall too.
+
+Or let something outside look at nadi:
 
 ```text
 https://status.example.com/healthz

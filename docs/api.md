@@ -63,7 +63,7 @@ curl -H "Authorization: Bearer $NADI_TOKEN" -H "Content-Type: application/json" 
 | Field | |
 | --- | --- |
 | `name`, `target` | Text. `target` is a URL, `host:port`, host or name |
-| `kind` | `http`, `keyword`, `tls`, `tcp`, `ping`, `dns` or `push` |
+| `kind` | `http`, `keyword`, `json`, `tls`, `domain`, `tcp`, `ping`, `dns` or `push` |
 | `interval_s`, `timeout_s` | Seconds: 10 to 86400, and 1 to 120 |
 | `retries` | Failures to allow before it's down: 0 to 10 |
 | `group_name` | A new name makes a new group |
@@ -74,9 +74,13 @@ curl -H "Authorization: Bearer $NADI_TOKEN" -H "Content-Type: application/json" 
 | --- | --- |
 | `http` | `method`, `headers`, `body`, `expected_status`, `follow_redirects`, `ignore_tls`, `auth_user`, `auth_pass`, `cert_expiry_days` |
 | `keyword` | The same, and `keyword`, `keyword_case_insensitive`, `keyword_invert` |
+| `json` | The same as `http`, and `json_path`, `json_rule` (`equals`, `not_equals`, `contains`, `greater`, `at_least`, `less`, `at_most`, `exists`), `json_value` |
+| `domain` | `domain_expiry_days`. `interval_s` is at least 3600 |
 | `tls` | `starttls` (`auto`, `none`, `smtp`, `imap`, `pop3`, `postgres`), `ignore_tls`, `cert_expiry_days` |
 | `dns` | `record_type`, `resolver`, `expected` |
 | `push` | `grace_s` |
+
+All kinds that connect to something also take `"second_location": "never"`.
 
 ## Incidents
 
@@ -139,6 +143,7 @@ jq '{data: .}' nadi.json | curl https://other.example.com/api/import -H "Authori
 | `/api/pages` | Status pages. `/{id}/subscribers` lists who subscribed |
 | `/api/users`, `/api/teams`, `/api/invites` | People, for Admins |
 | `/api/settings`, `/api/brand` | Settings, for Admins |
+| `POST`, `DELETE /api/settings/location-key` | Make or remove the key with which another nadi can check from here |
 | `/api/events` | What changes, as it happens (server-sent events) |
 
 These follow the same pattern: `GET` and `POST` on the list, `PUT` and `DELETE` with an ID. To see the exact

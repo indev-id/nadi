@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Hear about it when nadi itself stops: it calls an address of your choice every minute, and the service behind it
+  raises the alarm when the calls end
+- A second nadi in another place can confirm an outage before you get the alert
+- New **Domain** monitor that warns before the registration of a domain name expires
+- New **JSON** monitor that checks one value in the answer of an API. JSON queries of Uptime Kuma are imported as such
+- Status pages and the emails to their subscribers in Bahasa Indonesia
+- Messages to subscribers survive a restart or a crash
+- Pick healthy status codes from a list of suggestions, or type your own. A code that means nothing is refused
+
 ## 0.2.0
 
 - Alerts that are still waiting survive a restart or a crash, and arrive in order

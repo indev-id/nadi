@@ -43,7 +43,9 @@ fn uptime_kuma_backup() {
         assert_eq!((of(&p, gone).action, of(&p, gone).notes.len()), (Action::Unsupported, 1), "{gone}");
         assert!(!m.contains_key(gone));
     }
-    assert!(of(&p, "Stock level").notes[0].contains("status code") && of(&p, "Behind the proxy").notes[0].contains("proxy"));
+    assert_eq!(m["Stock level"].kind, "json");
+    assert!(m["Stock level"].config["json_path"].is_string() && m["Stock level"].config["json_value"].is_string());
+    assert!(of(&p, "Behind the proxy").notes[0].contains("proxy"));
     let ch: Vec<Channel> = c.prepare(&format!("SELECT {CHANNEL_COLS} FROM channels ORDER BY id")).unwrap().query_map([], Channel::from_row).unwrap().map(Result::unwrap).collect();
     assert_eq!(ch.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(), ["slack", "email", "webhook", "ntfy"]);
     assert_eq!((&ch[0].config["mention"], ch[0].is_default), (&json!("<!channel>"), true));

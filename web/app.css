@@ -586,3 +586,6 @@ dialog.modal[open] { animation: pop .16s var(--ease); }
   .credit { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+/* how the last call to a guard of nadi itself went */
+.lastcall { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--text-2); font-size: 13.5px; } .lastcall.ok .i { color: var(--up); } .lastcall.bad .i { color: var(--down); }

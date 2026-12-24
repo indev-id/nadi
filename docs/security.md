@@ -38,6 +38,9 @@ of the system. The Docker image contains nothing but nadi.
 **The installer** checks every download against its checksum, and tries the new version before it replaces the
 old one.
 
+**The key of a second location** only allows checks of public addresses. nadi refuses private ones, so the key doesn't
+open your network. It is stored as a hash and shown once.
+
 ## What is not protected
 
 - **The database is not encrypted.** Whoever can read `nadi.db` can read the keys of your channels, the
@@ -54,3 +57,11 @@ old one.
 
 The checks and messages that you set up, and once a day a question to GitHub for the newest version. It
 contains nothing about you, and you can turn it off under **Settings → General**. There is no tracking.
+
+Two things only happen when you set them up:
+
+- **The call every minute** goes to the address under **Settings → Reliability**, with nothing in it.
+- **A second location** gets the settings of a monitor when it fails: the address, headers, body and password. Only use a
+  server that you trust, over `https`, or turn it off for that monitor.
+
+Domain monitors send the name of the domain to its public registry.

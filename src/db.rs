@@ -305,6 +305,21 @@ ALTER TABLE incidents ADD COLUMN reminded_at INTEGER;
 ALTER TABLE incidents ADD COLUMN escalated_to TEXT;
 CREATE INDEX incidents_open ON incidents(id) WHERE status!='resolved';
 "#,
+    // v7 — messages to subscribers survive a restart. Status pages in other languages.
+    r#"
+CREATE TABLE subscriber_alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  alert TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE subscriber_outbox (
+  alert_id INTEGER NOT NULL REFERENCES subscriber_alerts(id) ON DELETE CASCADE,
+  subscriber_id INTEGER NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE,
+  PRIMARY KEY (alert_id, subscriber_id)
+) WITHOUT ROWID;
+CREATE INDEX subscriber_outbox_subscriber ON subscriber_outbox(subscriber_id);
+ALTER TABLE status_pages ADD COLUMN language TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

@@ -72,6 +72,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/tokens/{id}", axum::routing::delete(team::delete_token))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/settings/test-email", post(test_email))
+        .route("/api/settings/test-heartbeat", post(test_heartbeat))
+        .route("/api/settings/test-location", post(test_location))
+        .route("/api/settings/location-key", post(create_location_key).delete(delete_location_key))
         .route("/api/brand", put(crate::brand::update))
         .route("/api/brand/upload", post(crate::brand::upload))
         .route("/api/brand/palette", get(crate::brand::palette))
@@ -109,9 +112,15 @@ async fn get_settings(State(app): State<AppState>, u: CurrentUser) -> ApiResult<
     let mut s = app.settings.read().clone();
     let has_pass = !s.smtp_pass.is_empty();
     s.smtp_pass = String::new();
+    let has_key = !std::mem::take(&mut s.location_key).is_empty();
+    let for_others = !std::mem::take(&mut s.location_for_others).is_empty();
     Ok(Json(json!({
         "settings": s,
         "smtp_pass_set": has_pass,
+        "location_key_set": has_key,
+        "location_for_others_set": for_others,
+        "last_sign_of_life": app.last_sign_of_life(),
+        "last_second_opinion": app.last_second_opinion(),
         "effective_base_url": app.base_url(),
         "effective_public_url": app.public_url(),
         "data_dir": app.cfg.data_dir,
@@ -128,19 +137,27 @@ async fn get_settings(State(app): State<AppState>, u: CurrentUser) -> ApiResult<
 /// Changes the settings that are in the request and leaves the others alone.
 async fn put_settings(State(app): State<AppState>, u: CurrentUser, Json(patch): Json<serde_json::Map<String, Value>>) -> ApiResult<Json<Value>> {
     u.require(Role::Admin)?;
+    for k in ["heartbeat_url", "location_url"] {
+        crate::alive::validate(&app, patch.get(k).and_then(Value::as_str).unwrap_or_default().trim())?;
+    }
+    let calls = patch.contains_key("heartbeat_url");
     app.update_settings(|s| {
         *s = merge_settings(s, patch)?;
         Ok(())
     })
     .await?;
+    app.pages.clear();
+    if calls {
+        app.alive.changed.notify_one();
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
 fn merge_settings(now: &Settings, patch: serde_json::Map<String, Value>) -> ApiResult<Settings> {
     let mut all = serde_json::to_value(now)?;
     for (k, v) in patch {
-        // Branding and the setup steps have their own endpoints.
-        if k != "brand" && k != "setup_pending" {
+        // Branding, the setup steps and the key for others have their own endpoints.
+        if !["brand", "setup_pending", "location_for_others"].contains(&k.as_str()) {
             all[k] = v;
         }
     }
@@ -150,6 +167,27 @@ fn merge_settings(now: &Settings, patch: serde_json::Map<String, Value>) -> ApiR
         s.smtp_pass = String::new();
     } else if s.smtp_pass.is_empty() {
         s.smtp_pass.clone_from(&now.smtp_pass);
+    }
+    // The same goes for the key to the second location.
+    s.heartbeat_url = s.heartbeat_url.trim().to_string();
+    s.location_url = s.location_url.trim().trim_end_matches('/').to_string();
+    s.location_name = s.location_name.trim().to_string();
+    s.location_key = s.location_key.trim().to_string();
+    if s.location_url.is_empty() {
+        s.location_key = String::new();
+    } else {
+        if s.location_key.is_empty() {
+            s.location_key.clone_from(&now.location_key);
+        }
+        if s.location_key.is_empty() {
+            return Err(AppError::bad("Enter the key that the other nadi gave you"));
+        }
+        if s.location_name.is_empty() {
+            s.location_name = "The second location".into();
+        }
+    }
+    if crate::lang::Lang::parse(&s.language).is_none() {
+        return Err(AppError::bad("Status pages speak English (en) or Indonesian (id)"));
     }
     s.retention_days = s.retention_days.clamp(1, 3650);
     s.remind_every_min = s.remind_every_min.clamp(0, 1440);
@@ -174,10 +212,70 @@ async fn test_email(State(app): State<AppState>, u: CurrentUser, Json(i): Json<T
     u.require(Role::Admin)?;
     let s = app.settings.read().clone();
     let alert = crate::notify::Alert::new("test", "Test email from nadi", "Your SMTP settings work.", "success").url(app.base_url());
-    let html = email::render(&alert, &s.site_name, &s.brand, &app.public_url(), None);
+    let html = email::render(&alert, &s.site_name, &s.brand, &app.public_url(), None, crate::lang::Lang::En);
     let mail = email::Mail { subject: "Test email from nadi", text: "Your SMTP settings work.", html: &html, unsubscribe: None };
     let res = email::send(&s, &[i.to], &mail).await;
     Ok(Json(json!({ "ok": res.is_ok(), "error": res.err().map(|f| f.message) })))
+}
+
+#[derive(Deserialize)]
+struct TestAddress {
+    url: String,
+    #[serde(default)]
+    key: String,
+}
+
+fn tested(res: Result<(), String>) -> Json<Value> {
+    Json(json!({ "ok": res.is_ok(), "error": res.err() }))
+}
+
+async fn test_heartbeat(State(app): State<AppState>, u: CurrentUser, Json(i): Json<TestAddress>) -> ApiResult<Json<Value>> {
+    u.require(Role::Admin)?;
+    let url = i.url.trim();
+    if url.is_empty() {
+        return Err(AppError::bad("Enter the address to call"));
+    }
+    crate::alive::validate(&app, url)?;
+    Ok(tested(if crate::demo::active() { Ok(()) } else { crate::alive::call(&app, url).await }))
+}
+
+async fn test_location(State(app): State<AppState>, u: CurrentUser, Json(i): Json<TestAddress>) -> ApiResult<Json<Value>> {
+    u.require(Role::Admin)?;
+    let url = i.url.trim().trim_end_matches('/');
+    if url.is_empty() {
+        return Err(AppError::bad("Enter the address of the other nadi"));
+    }
+    crate::alive::validate(&app, url)?;
+    let (kept, for_url) = { let s = app.settings.read(); (s.location_key.clone(), s.location_url.clone()) };
+    // The stored key only goes to the nadi it belongs to.
+    let key = if i.key.trim().is_empty() && for_url == url { kept } else { i.key.trim().to_string() };
+    if key.is_empty() {
+        return Err(AppError::bad("Enter the key that the other nadi gave you"));
+    }
+    Ok(tested(if crate::demo::active() { Ok(()) } else { crate::elsewhere::try_out(&app, url, &key).await }))
+}
+
+/// Let another nadi ask this one. A new key replaces the old one and is shown once.
+async fn create_location_key(State(app): State<AppState>, u: CurrentUser) -> ApiResult<Json<Value>> {
+    u.require(Role::Admin)?;
+    let key = format!("nadi_loc_{}", crate::util::random_token(24));
+    let hash = crate::util::sha256_hex(&key);
+    app.update_settings(|s| {
+        s.location_for_others = hash;
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "key": key, "url": app.public_url() })))
+}
+
+async fn delete_location_key(State(app): State<AppState>, u: CurrentUser) -> ApiResult<Json<Value>> {
+    u.require(Role::Admin)?;
+    app.update_settings(|s| {
+        s.location_for_others.clear();
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -202,5 +300,12 @@ mod tests {
         assert!(!s.setup_pending);
         assert_eq!(patch(json!({ "smtp_user": "" })).unwrap().smtp_pass, "");
         assert!(patch(json!({ "base_url": "javascript:1" })).is_err());
+        assert!(patch(json!({ "language": "xx" })).is_err());
+        assert!(patch(json!({ "location_url": "https://b.example" })).is_err(), "no key yet");
+        let two = Settings { location_url: "https://b.example".into(), location_key: "k".into(), ..Default::default() };
+        let patch = |v: Value| merge_settings(&two, v.as_object().unwrap().clone()).unwrap();
+        assert_eq!(patch(json!({ "location_url": "https://b.example/", "location_key": "" })).location_key, "k");
+        assert_eq!(patch(json!({ "location_url": "" })).location_key, "");
+        assert_eq!(patch(json!({ "location_for_others": "mine" })).location_for_others, "");
     }
 }

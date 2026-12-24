@@ -67,6 +67,13 @@ pub fn fmt_duration(ms: i64) -> String {
     }
 }
 
+/// "in_progress" -> "In progress"
+pub fn label(s: &str) -> String {
+    let s = s.replace('_', " ");
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 /// Parse a timestamp given either as epoch milliseconds or RFC 3339 text.
 pub fn parse_ts(v: &serde_json::Value) -> Option<i64> {
     match v {

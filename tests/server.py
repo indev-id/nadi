@@ -1,7 +1,7 @@
 """What the live tests share: a fake website, webhook receiver and mail server, and a real nadi to try them on."""
 import json,os,re,sqlite3,tempfile,signal,socket,subprocess,sys,threading,time,urllib.request,urllib.parse,http.cookiejar,http.server,hmac,hashlib,shutil,socketserver
 BIN=os.path.abspath(sys.argv[1] if len(sys.argv)>1 else 'target/debug/nadi'); TMP=tempfile.mkdtemp(prefix='nadi-test-'); D=TMP+'/data'
-N={'alerts':3095,'certificates':3105}.get(os.path.basename(sys.argv[0])[:-3],3085)  # each test has its own four ports, so they can run side by side
+N={'alerts':3095,'certificates':3105,'reliability':3116}.get(os.path.basename(sys.argv[0])[:-3],3085)  # each test has its own four ports, so they can run side by side
 A,P,T=(f'http://127.0.0.1:{N+i}' for i in range(3))
 PW='Test-'+os.urandom(9).hex(); PW2='Next-'+os.urandom(9).hex()
 fails=[]

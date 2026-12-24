@@ -9,7 +9,9 @@ nadi checks it once and shows the answer.
 | --- | --- | --- |
 | **HTTP** | The address answers with a status you expect | URL |
 | **Keyword** | The same, and the page contains your text (or doesn't) | URL and text |
+| **JSON** | A value in the answer of an API is what you expect | URL, value and rule |
 | **SSL** | The certificate is valid, trusted and made for this address | Host, or `host:port` |
+| **Domain** | The name is registered and hasn't expired | Domain name |
 | **TCP port** | The port accepts a connection | `host:port` |
 | **Ping** | The host answers a ping | Host or IP address |
 | **DNS** | The name has a record, or exactly the one you expect | Name |
@@ -19,10 +21,11 @@ nadi checks it once and shows the answer.
 
 | Setting | Default | |
 | --- | --- | --- |
-| Check every | 60 seconds | 30 seconds to 1 hour in the dashboard, 10 seconds to 24 hours with the [API](api.md) |
+| Check every | 60 seconds | 30 seconds to 1 day in the dashboard, 10 seconds to 24 hours with the [API](api.md) |
 | Timeout | 10 seconds | 1 to 120 seconds. A check that takes longer has failed |
 | Alert after | 2 failures in a row | See [below](#when-is-it-down) |
 | Group | None | Monitors of a group are listed together, with a summary |
+| Ask the second location | On | Only when you have [one](configuration.md#a-second-location) |
 | Channels | The default ones | Who is told. See [Notifications](notifications.md) |
 
 ## When is it down?
@@ -42,21 +45,39 @@ a service that is often slow for a moment.
 | Maintenance | [Planned work](incidents.md#maintenance) is running. Nobody is alerted |
 | Paused | You stopped the checks |
 
-## HTTP and keyword
+## HTTP, keyword and JSON
 
 | Setting | Default | |
 | --- | --- | --- |
 | Method | `GET` | Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` |
 | Headers and body | | **Format** tidies JSON. JSON pasted into Headers becomes header lines |
-| Healthy status codes | `200-299` | Ranges, lists and classes: `200,204,301` or `2xx,404` |
+| Healthy status codes | `200-299` | Pick them from the list or type them. Ranges, lists and classes work: `200,204,301` or `2xx,404` |
 | Follow redirects | On | |
 | User and password | | HTTP basic sign-in |
 
 A keyword can ignore upper and lower case, or be turned around: down when the text **is** there.
 
+### A value in JSON
+
+Many APIs answer `200 OK` even when something behind them is broken. A **JSON** monitor reads one value and compares
+it:
+
+```json
+{ "status": "ok", "queue": { "waiting": 12 }, "nodes": [{ "ready": true }] }
+```
+
+| Value to check | Healthy when it | Expected |
+| --- | --- | --- |
+| `status` | is | `ok` |
+| `queue.waiting` | is less than | `500` |
+| `nodes[0].ready` | is | `true` |
+
+Other rules: is not, contains, is more than, is at least, is at most, and is there. The path only leads to a value;
+queries and calculations are not supported. nadi reads up to 4 MB of the answer.
+
 ## SSL certificates
 
-Every HTTP and keyword monitor of an `https` address also watches its certificate. When the address
+Every HTTP, keyword and JSON monitor of an `https` address also watches its certificate. When the address
 redirects, nadi watches each certificate on the way, so an old one on `example.com` doesn't hide behind the
 new one on `www.example.com`.
 
@@ -65,8 +86,8 @@ request. It uses port 443 unless you add another one. Once an hour is often enou
 
 | Setting | Default | |
 | --- | --- | --- |
-| Warn before it expires | 14 days | And again at 7, 3 and 1. `0` turns it off |
-| Accept one that browsers don't trust | Off | For certificates that you signed yourself. nadi still warns before they expire |
+| First warning, days before it expires | 14 | And again at 7, 3 and 1. `0` turns it off |
+| Accept a certificate that browsers don't trust | Off | For certificates that you signed yourself. nadi still warns before they expire |
 | SSL starts | From the port | Only for SSL monitors. Mail servers and PostgreSQL begin in plain text and then switch: SMTP on 25, 587 and 2525, IMAP on 143, POP3 on 110, PostgreSQL on 5432. Choose it yourself for other ports |
 
 The monitor goes **down** when the certificate has expired, belongs to another address, or can't be traced to an
@@ -75,6 +96,17 @@ your own browser may know it already and show no problem, while other visitors g
 
 The page of the monitor shows who issued the certificate, for which names, and until when. The dashboard lists the
 ones that expire next.
+
+## Domain names
+
+A **Domain** monitor asks the public registry when the registration ends, once a day. It warns your channels 30
+days before, and again at 7, 3 and 1. It goes **down** when the name has expired or nobody owns it.
+
+- Enter the name that you registered, such as `example.com`. A web address or `www.` in front is fine too, but not
+  another subdomain like `shop.example.com`.
+- Some registries don't publish the date, `.de` and `.eu` among them. nadi says so and can only see whether the name
+  is registered.
+- When the registry doesn't answer, that is not an outage of your domain. nadi asks again later.
 
 ## DNS
 
