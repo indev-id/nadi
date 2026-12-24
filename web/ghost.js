@@ -42,4 +42,4 @@ const LAYOUTS = {
  */
 export const blank = (layout, { icon = '', title = '', text = '', act = '', slim = false }) => html`<div class="blank ${slim ? 'slim' : ''}">
   <div class="ghost" aria-hidden="true">${LAYOUTS[layout]()}</div>
-  <div class="empty">${icon ? html`<span class="glyph">${ic(icon)}</span>` : ''}${title ? html`<h3>${title}</h3>` : ''}${text ? html`<p>${text}</p>` : ''}${act}</div></div>`;
+  <div class="empty">${icon ? html`<span class="glyph">${ic(icon)}</span>` : ''}${title ? html`<h3>${title}</h3>` : ''}${text ? html`<p>${text}</p>` : ''}${act ? html`<div class="acts">${act}</div>` : ''}</div></div>`;
