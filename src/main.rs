@@ -1,5 +1,6 @@
 //! nadi — lightweight, blazingly fast uptime monitoring and status pages.
 
+mod alive;
 mod api;
 mod app;
 mod assets;
@@ -7,8 +8,10 @@ mod auth;
 mod brand;
 mod db;
 mod demo;
+mod elsewhere;
 mod engine;
 mod error;
+mod lang;
 mod limits;
 mod markdown;
 mod mcp;
@@ -183,6 +186,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         outbox: Default::default(),
         pages: Default::default(),
         updates: Default::default(),
+        alive: Default::default(),
+        elsewhere: Default::default(),
         started_at: util::now_ms(),
         stopping: tokio::sync::watch::channel(false).0,
     });
@@ -194,6 +199,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     engine::start(&app).await?;
     tokio::spawn(engine::background_loops(app.clone()));
     tokio::spawn(updates::watch(app.clone()));
+    tokio::spawn(alive::run(app.clone()));
 
     let split = args.public_listen.is_some();
     let admin = if split {
@@ -203,6 +209,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
             .route("/s/{*rest}", get(to_public))
             .route("/badge/{*rest}", get(to_public))
             .route("/brand/{id}", get(brand::serve))
+            .route("/api/location/check", post(elsewhere::check_for_another))
     } else {
         admin_routes().merge(public::router())
     };

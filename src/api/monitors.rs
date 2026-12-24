@@ -40,7 +40,10 @@ pub fn ratio(up: i64, down: i64) -> Option<f64> {
 }
 
 pub async fn list(State(app): State<AppState>, u: CurrentUser) -> ApiResult<Json<Value>> {
-    Ok(Json(overview(&app, u.role).await?))
+    let mut v = overview(&app, u.role).await?;
+    let s = app.settings.read();
+    v["second_location"] = json!(if s.location_url.is_empty() { None } else { Some(&s.location_name) });
+    Ok(Json(v))
 }
 
 /// Just what the menu needs, so an open tab doesn't have to load every monitor to show two numbers.
@@ -301,23 +304,7 @@ pub async fn test_check(State(_app): State<AppState>, u: CurrentUser, Json(mut i
     if input.kind == "push" {
         return Ok(Json(json!({ "ok": true, "message": "Push monitors wait for your service to call them." })));
     }
-    let m = Monitor {
-        id: 0,
-        name: input.name,
-        kind: input.kind,
-        target: input.target,
-        interval_s: input.interval_s,
-        timeout_s: input.timeout_s,
-        retries: 0,
-        config: input.config,
-        paused: false,
-        group_name: String::new(),
-        share_token: None,
-        push_token: None,
-        created_at: 0,
-        updated_at: 0,
-        channel_ids: vec![],
-    };
+    let m = input.unsaved();
     let r = engine::checks::Checker::new(&m).check(&m).await;
-    Ok(Json(json!({ "ok": r.ok, "latency_ms": r.latency_ms, "message": r.message, "cert_expires_at": engine::tls::soonest(&r.certs).map(|c| c.expires_at), "certs": r.certs })))
+    Ok(Json(json!({ "ok": r.ok, "latency_ms": r.latency_ms, "message": r.message, "cert_expires_at": engine::tls::soonest(&r.certs).map(|c| c.expires_at), "certs": r.certs, "domain": r.domain, "unsure": r.unsure })))
 }

@@ -70,6 +70,16 @@ pub struct Settings {
     pub setup_pending: bool,
     /// Ask GitHub once a day whether there is a newer release.
     pub check_updates: bool,
+    /// The language of status pages that don't choose their own.
+    pub language: String,
+    /// Called every minute while nadi works, so another service notices when it stops. Empty is off.
+    pub heartbeat_url: String,
+    /// Another nadi to ask before something counts as down. Empty is off.
+    pub location_url: String,
+    pub location_name: String,
+    pub location_key: String,
+    /// The hash of the key with which other nadis may ask this one. Empty is off.
+    pub location_for_others: String,
 }
 
 impl Default for Settings {
@@ -92,6 +102,12 @@ impl Default for Settings {
             brand: Default::default(),
             setup_pending: false,
             check_updates: true,
+            language: "en".into(),
+            heartbeat_url: String::new(),
+            location_url: String::new(),
+            location_name: String::new(),
+            location_key: String::new(),
+            location_for_others: String::new(),
         }
     }
 }
@@ -123,6 +139,8 @@ pub struct App {
     pub outbox: crate::notify::Outbox,
     pub pages: crate::public::PageCache,
     pub updates: crate::updates::Updates,
+    pub alive: crate::alive::Alive,
+    pub elsewhere: crate::elsewhere::Elsewhere,
     pub started_at: i64,
     /// Turns true when nadi is asked to stop.
     pub stopping: watch::Sender<bool>,

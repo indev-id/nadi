@@ -48,6 +48,7 @@ pub struct InPage {
     pub allow_subscribe: bool,
     pub footer: String,
     pub accent: String,
+    pub language: String,
     /// (monitor in the file, section)
     pub monitors: Vec<(String, String)>,
 }
@@ -222,9 +223,10 @@ fn nadi(v: &Value) -> File {
                 "port" => "tcp".into(),
                 "ssl" | "certificate" => "tls".into(),
                 "heartbeat" | "cron" => "push".into(),
+                "whois" | "domain name" => "domain".into(),
                 other => other.to_string(),
             };
-            if matches!(kind.as_str(), "http" | "keyword") && !target.is_empty() && !target.contains("://") {
+            if matches!(kind.as_str(), "http" | "keyword" | "json") && !target.is_empty() && !target.contains("://") {
                 target = format!("https://{target}");
             }
             if let (true, Some(p)) = (matches!(kind.as_str(), "tcp" | "tls") && !target.contains(':'), num(m, &["port"])) {
@@ -260,6 +262,7 @@ fn nadi(v: &Value) -> File {
             allow_subscribe: flag(p, &["allow_subscribe"], true),
             footer: text(p, &["footer"]),
             accent: text(p, &["accent"]),
+            language: Some(text(p, &["language"])).filter(|l| crate::lang::Lang::parse(l).is_some()).unwrap_or_default(),
             monitors: list(&p["monitors"]).map(|m| (text(m, &["monitor_id"]), text(m, &["section"]))).collect(),
         })
         .collect();
@@ -323,7 +326,7 @@ fn kuma_monitor(m: &Value) -> InMonitor {
             out.input.kind = if kind == "keyword" { "keyword" } else { "http" }.into();
             out.input.target = text(m, &["url"]);
             if kind == "json-query" {
-                out.notes.push("Only the status code is checked, not the value in the JSON.".into());
+                kuma_json(m, &mut out, &mut cfg);
             }
             if kind == "real-browser" {
                 out.notes.push("Checked with a plain request instead of a browser.".into());
@@ -390,6 +393,27 @@ fn kuma_monitor(m: &Value) -> InMonitor {
     }
     out.input.config = Value::Object(cfg);
     out
+}
+
+/// Uptime Kuma looks for the value with JSONata, a language of its own. A plain path to a value is the same in both.
+fn kuma_json(m: &Value, out: &mut InMonitor, cfg: &mut Map<String, Value>) {
+    let (path, want) = (text(m, &["jsonPath", "json_path"]), text(m, &["expectedValue", "expected_value"]));
+    if crate::engine::json_value::steps(&path).is_none() || want.is_empty() {
+        return out.notes.push("Only the status code is checked, not the value in the JSON.".into());
+    }
+    let rule = match text(m, &["jsonPathOperator", "json_path_operator"]).as_str() {
+        ">" => "greater",
+        ">=" => "at_least",
+        "<" => "less",
+        "<=" => "at_most",
+        "!=" => "not_equals",
+        "contains" => "contains",
+        _ => "equals",
+    };
+    out.input.kind = "json".into();
+    put(cfg, "json_path", path);
+    put(cfg, "json_rule", rule);
+    put(cfg, "json_value", want);
 }
 
 fn kuma_http(m: &Value, out: &mut InMonitor, cfg: &mut Map<String, Value>) {

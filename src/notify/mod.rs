@@ -9,6 +9,7 @@ use crate::app::AppState;
 use crate::brand::Brand;
 use crate::db::placeholders;
 use crate::error::AppError;
+use crate::lang::{self, Lang};
 use crate::models::{Channel, CHANNEL_COLS};
 use crate::util::{now_ms, DAY_MS};
 use futures_util::StreamExt;
@@ -24,7 +25,7 @@ use tokio::sync::mpsc;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Alert {
-    /// monitor.down | monitor.reminder | monitor.up | monitor.cert_expiring | maintenance.scheduled | maintenance.started |
+    /// monitor.down | monitor.reminder | monitor.up | monitor.cert_expiring | monitor.domain_expiring | maintenance.scheduled | maintenance.started |
     /// maintenance.completed | incident.created | incident.updated | incident.resolved | test
     pub event: String,
     pub title: String,
@@ -146,7 +147,13 @@ struct Letter {
     only: Vec<String>,
 }
 
-type Batch = (Vec<Subscriber>, Arc<Alert>);
+/// The same news for many subscribers.
+struct Batch {
+    /// Its row in subscriber_alerts. None when the database could not be written.
+    id: Option<i64>,
+    alert: Arc<Alert>,
+    to: Vec<Subscriber>,
+}
 
 /// Everything on its way out. Each channel has its own queue, so "down" always arrives before "up"
 /// and a slow or broken channel never holds up the others.
@@ -246,7 +253,10 @@ pub async fn resume(app: &AppState) {
         .await;
     let rows = match found {
         Ok(rows) => rows,
-        Err(e) => return tracing::error!("could not read the alerts that were waiting: {e}"),
+        Err(e) => {
+            tracing::error!("could not read the alerts that were waiting: {e}");
+            vec![]
+        }
     };
     if !rows.is_empty() {
         tracing::info!("{} alerts were still waiting when nadi stopped", rows.len());
@@ -262,6 +272,10 @@ pub async fn resume(app: &AppState) {
             continue;
         }
         enqueue(app, channel, Letter { id: Some(id), alert: Arc::new(alert), only: serde_json::from_str(&only).unwrap_or_default() });
+    }
+    match app.db.call(|c| waiting_for_subscribers(c, now_ms())).await {
+        Ok(batches) => batches.into_iter().for_each(|b| enqueue_batch(app, b)),
+        Err(e) => tracing::error!("could not read the messages that were waiting for subscribers: {e}"),
     }
 }
 
@@ -354,12 +368,31 @@ async fn log(app: &AppState, channel_id: Option<i64>, target: String, event: &st
 // ---------------------------------------------------------------- status page subscribers
 
 struct Subscriber {
+    id: i64,
     kind: String,
     target: String,
     token: String,
     slug: String,
     page: String,
     brand: Brand,
+    language: String,
+}
+
+const SUBSCRIBER_COLS: &str = "s.id, s.kind, s.target, s.token, p.slug, p.title, p.brand, p.language";
+
+impl Subscriber {
+    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Subscriber {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            target: r.get(2)?,
+            token: r.get(3)?,
+            slug: r.get(4)?,
+            page: r.get(5)?,
+            brand: Brand::parse(&r.get::<_, String>(6)?),
+            language: r.get(7)?,
+        })
+    }
 }
 
 /// Who should hear about something on the public status pages.
@@ -382,37 +415,53 @@ pub async fn notify_subscribers(app: &AppState, audience: Audience<'_>, alert: &
         .db
         .call(move |c| {
             let sql = format!(
-                "SELECT s.kind, s.target, s.token, p.slug, p.title, p.brand FROM subscribers s JOIN status_pages p ON p.id=s.page_id
+                "SELECT {SUBSCRIBER_COLS} FROM subscribers s JOIN status_pages p ON p.id=s.page_id
                  WHERE s.confirmed=1 AND p.is_public=1 AND (p.show_incidents=1 OR {}) AND ({} OR p.id IN (SELECT page_id FROM status_page_monitors WHERE monitor_id IN {}))
                  GROUP BY s.kind, s.target",
                 !incident as i64,
                 everyone as i64,
                 placeholders(ids.len())
             );
-            let v = c
-                .prepare(&sql)?
-                .query_map(rusqlite::params_from_iter(ids), |r| {
-                    Ok(Subscriber {
-                        kind: r.get(0)?,
-                        target: r.get(1)?,
-                        token: r.get(2)?,
-                        slug: r.get(3)?,
-                        page: r.get(4)?,
-                        brand: Brand::parse(&r.get::<_, String>(5)?),
-                    })
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
+            let v = c.prepare(&sql)?.query_map(rusqlite::params_from_iter(ids), Subscriber::from_row)?.collect::<Result<Vec<_>, _>>()?;
             Ok(v)
         })
         .await;
-    let (mails, hooks): (Vec<_>, Vec<_>) = match found {
-        Ok(subs) => subs.into_iter().partition(|s| s.kind == "email"),
+    let to = match found {
+        Ok(to) if to.is_empty() => return,
+        Ok(to) => to,
         Err(e) => return tracing::error!("could not look up subscribers: {e}"),
     };
-    let alert = Arc::new(alert.public());
-    // Mail and webhooks wait separately, so strangers' slow servers can't delay everyone's email.
-    for (kind, list) in [("email", mails), ("webhook", hooks)] {
-        if list.is_empty() {
+    let alert = alert.public();
+    let (ids, now) = (to.iter().map(|s| s.id).collect::<Vec<_>>(), now_ms());
+    let stored = match serde_json::to_string(&alert) {
+        Ok(json) => app.db.call(move |c| store_for_subscribers(c, &ids, &json, now)).await,
+        Err(e) => Err(e.into()),
+    };
+    if let Err(e) = &stored {
+        tracing::error!("could not store \"{}\" before sending it to subscribers: {e}", alert.title);
+    }
+    enqueue_batch(app, Batch { id: stored.ok(), alert: Arc::new(alert), to });
+}
+
+fn store_for_subscribers(c: &mut Connection, ids: &[i64], alert: &str, now: i64) -> Result<i64, AppError> {
+    let tx = c.transaction()?;
+    tx.execute("INSERT INTO subscriber_alerts(alert,created_at) VALUES(?,?)", (alert, now))?;
+    let id = tx.last_insert_rowid();
+    {
+        let mut st = tx.prepare_cached("INSERT INTO subscriber_outbox(alert_id,subscriber_id) SELECT ?,id FROM subscribers WHERE id=?")?;
+        for s in ids {
+            st.execute((id, s))?;
+        }
+    }
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Mail and webhooks wait separately, so strangers' slow servers can't delay everyone's email.
+fn enqueue_batch(app: &AppState, b: Batch) {
+    let (mails, hooks): (Vec<_>, Vec<_>) = b.to.into_iter().partition(|s| s.kind == "email");
+    for (kind, to) in [("email", mails), ("webhook", hooks)] {
+        if to.is_empty() {
             continue;
         }
         app.outbox.waiting.fetch_add(1, Ordering::Relaxed);
@@ -422,33 +471,69 @@ pub async fn notify_subscribers(app: &AppState, audience: Audience<'_>, alert: &
             tokio::spawn(subscriber_worker(app.clone(), if kind == "email" { 5 } else { 16 }, rx));
             tx
         });
-        let _ = queue.send((list, alert.clone()));
+        let _ = queue.send(Batch { id: b.id, alert: b.alert.clone(), to });
     }
 }
 
 async fn subscriber_worker(app: AppState, at_once: usize, mut queue: mpsc::UnboundedReceiver<Batch>) {
-    while let Some((list, alert)) = queue.recv().await {
-        futures_util::stream::iter(list)
+    while let Some(b) = queue.recv().await {
+        futures_util::stream::iter(b.to)
             .for_each_concurrent(at_once, |s| {
-                let (app, alert) = (&app, &alert);
-                async move { tell_subscriber(app, &s, alert).await }
+                let (app, alert, batch) = (&app, &b.alert, b.id);
+                async move {
+                    tell_subscriber(app, &s, alert).await;
+                    if let Some(batch) = batch {
+                        forget_subscriber(app, batch, s.id).await;
+                    }
+                }
             })
             .await;
         app.outbox.waiting.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
+/// Delivered, or given up. The news itself goes with the last one who waited for it.
+async fn forget_subscriber(app: &AppState, batch: i64, subscriber: i64) {
+    let gone = app
+        .db
+        .call(move |c| {
+            c.execute("DELETE FROM subscriber_outbox WHERE alert_id=? AND subscriber_id=?", (batch, subscriber))?;
+            c.execute("DELETE FROM subscriber_alerts WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM subscriber_outbox WHERE alert_id=?1)", [batch])?;
+            Ok(())
+        })
+        .await;
+    if let Err(e) = gone {
+        tracing::warn!("a subscriber may get the same message again after a restart: {e}");
+    }
+}
+
+/// What subscribers had not received yet when nadi stopped, oldest first. Old news is thrown away.
+fn waiting_for_subscribers(c: &mut Connection, now: i64) -> Result<Vec<Batch>, AppError> {
+    c.execute("DELETE FROM subscriber_alerts WHERE created_at < ?1 OR NOT EXISTS(SELECT 1 FROM subscriber_outbox o WHERE o.alert_id=subscriber_alerts.id)", [now - DAY_MS])?;
+    let rows = c.prepare("SELECT id, alert FROM subscriber_alerts ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<(i64, String)>, _>>()?;
+    let mut st = c.prepare(&format!(
+        "SELECT {SUBSCRIBER_COLS} FROM subscriber_outbox o JOIN subscribers s ON s.id=o.subscriber_id JOIN status_pages p ON p.id=s.page_id WHERE o.alert_id=?"
+    ))?;
+    let mut out = vec![];
+    for (id, alert) in rows {
+        let Ok(alert) = serde_json::from_str(&alert) else { continue };
+        out.push(Batch { id: Some(id), alert: Arc::new(alert), to: st.query_map([id], Subscriber::from_row)?.collect::<Result<_, _>>()? });
+    }
+    Ok(out)
+}
+
 async fn tell_subscriber(app: &AppState, s: &Subscriber, alert: &Alert) {
     let base = app.public_url();
     let page_url = format!("{base}/status/{}", s.slug);
     let unsubscribe = format!("{base}/unsubscribe/{}", s.token);
-    let a = alert.clone().url(page_url.clone());
+    let lang = Lang::of(&s.language, &app.settings.read().language);
+    let a = lang::translate(alert, lang).url(page_url.clone());
     let mut res = Ok(());
     for attempt in 0..3u64 {
         res = if s.kind == "email" {
             let settings = app.settings.read().clone();
-            let html = email::render(&a, &s.page, &s.brand.clone().or(&settings.brand), &base, Some(&unsubscribe));
-            let text = format!("{}\n\n{}\n\nStatus page: {page_url}\nUnsubscribe: {unsubscribe}", a.title, a.message);
+            let html = email::render(&a, &s.page, &s.brand.clone().or(&settings.brand), &base, Some(&unsubscribe), lang);
+            let text = format!("{}\n\n{}\n\n{}\n{}", a.title, a.message, lang.f("Status page: {}", &[&page_url]), lang.f("Unsubscribe: {}", &[&unsubscribe]));
             let mail = email::Mail { subject: &format!("[{}] {}", s.page, a.title), text: &text, html: &html, unsubscribe: Some(&unsubscribe) };
             email::send(&settings, std::slice::from_ref(&s.target), &mail).await
         } else {
@@ -486,5 +571,27 @@ mod tests {
             .incident(json!({ "id": 1, "title": "x", "status": "investigating", "severity": "major", "tags": ["vendor-y"], "monitor_ids": [7], "visibility": "public" }));
         let v = i.public().incident.unwrap();
         assert_eq!(v, json!({ "id": 1, "title": "x", "status": "investigating", "severity": "major" }));
+    }
+
+    #[test]
+    fn subscribers_who_still_wait_are_remembered() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut c).unwrap();
+        c.execute_batch(
+            "INSERT INTO status_pages(id,slug,title,created_at,language) VALUES(1,'a','A',0,'id');
+             INSERT INTO subscribers(id,page_id,kind,target,token,confirmed,created_at) VALUES(1,1,'email','a@x.test','t1',1,0),(2,1,'webhook','https://x.test','t2',1,0);",
+        )
+        .unwrap();
+        let alert = serde_json::to_string(&Alert::new("monitor.down", "API is down", "", "critical")).unwrap();
+        let old = store_for_subscribers(&mut c, &[1], &alert, 0).unwrap();
+        let new = store_for_subscribers(&mut c, &[1, 2, 99], &alert, 2 * DAY_MS).unwrap();
+        assert!(new > old);
+        c.execute("DELETE FROM subscriber_outbox WHERE alert_id=? AND subscriber_id=1", [new]).unwrap();
+        let waiting = waiting_for_subscribers(&mut c, 2 * DAY_MS).unwrap();
+        assert_eq!(waiting.len(), 1, "yesterday's news is dropped");
+        let who: Vec<_> = waiting[0].to.iter().map(|s| (s.id, s.language.as_str())).collect();
+        assert_eq!((waiting[0].id, who), (Some(new), vec![(2, "id")]));
+        c.execute("DELETE FROM subscribers WHERE id=2", []).unwrap();
+        assert!(waiting_for_subscribers(&mut c, 2 * DAY_MS).unwrap().is_empty(), "nobody is left to tell");
     }
 }

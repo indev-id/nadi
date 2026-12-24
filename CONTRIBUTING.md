@@ -16,10 +16,10 @@ You need [Rust](https://rustup.rs) and Python 3.
 cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Then start a real server, break things, and look at what it does. It takes less than a minute:
+Then start a real server, break things, and look at what it does. It takes a few minutes:
 
 ```bash
-cargo build && python3 tests/live.py && python3 tests/alerts.py && python3 tests/certificates.py
+cargo build && python3 tests/live.py && python3 tests/alerts.py && python3 tests/reliability.py && python3 tests/certificates.py
 ```
 
 ## Add a channel

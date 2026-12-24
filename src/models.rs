@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-pub const MONITOR_KINDS: &[&str] = &["http", "keyword", "tls", "tcp", "ping", "dns", "push"];
+pub const MONITOR_KINDS: &[&str] = &["http", "keyword", "json", "tls", "domain", "tcp", "ping", "dns", "push"];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Monitor {
@@ -171,7 +171,7 @@ impl MonitorInput {
             self.config = Value::Object(Default::default());
         }
         match self.kind.as_str() {
-            "http" | "keyword" => {
+            "http" | "keyword" | "json" => {
                 if !(self.target.starts_with("http://") || self.target.starts_with("https://")) {
                     return Err(AppError::bad("URL must start with http:// or https://"));
                 }
@@ -179,6 +179,16 @@ impl MonitorInput {
                 if self.kind == "keyword" && self.config.get("keyword").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
                     return Err(AppError::bad("Keyword is required"));
                 }
+                if self.config["expected_status"].as_str().is_some_and(|s| !crate::engine::checks::valid_status_spec(s)) {
+                    return Err(AppError::bad("Write status codes like 200-299, 301 or 4xx, with commas between them"));
+                }
+                if self.kind == "json" {
+                    self.validate_json()?;
+                }
+            }
+            "domain" => {
+                self.target = crate::engine::domain::clean(&self.target).ok_or_else(|| AppError::bad("Enter a domain name, such as example.com"))?;
+                self.interval_s = self.interval_s.max(3600);
             }
             "tls" => {
                 // People paste the address of the website.
@@ -206,11 +216,59 @@ impl MonitorInput {
             }
             _ => {}
         }
+        if self.config["second_location"].as_str().is_some_and(|s| !crate::elsewhere::CHOICES.contains(&s)) {
+            return Err(AppError::bad(format!("second_location must be one of {}", crate::elsewhere::CHOICES.join(", "))));
+        }
         self.interval_s = self.interval_s.clamp(10, 86_400);
         self.timeout_s = self.timeout_s.clamp(1, 120);
         self.retries = self.retries.clamp(0, 10);
         self.group_name = self.group_name.trim().to_string();
         Ok(())
+    }
+
+    fn validate_json(&mut self) -> Result<(), AppError> {
+        use crate::engine::json_value::{steps, RULES};
+        // The API also takes a plain number, true or false.
+        if matches!(self.config["json_value"], Value::Number(_) | Value::Bool(_)) {
+            self.config["json_value"] = self.config["json_value"].to_string().into();
+        }
+        let get = |k: &str| self.config[k].as_str().unwrap_or("");
+        if steps(get("json_path")).is_none() {
+            return Err(AppError::bad("Write the path to the value like data.status or items[0].ok"));
+        }
+        let rule = if get("json_rule").is_empty() { "equals" } else { get("json_rule") };
+        if !RULES.contains(&rule) {
+            return Err(AppError::bad(format!("json_rule must be one of {}", RULES.join(", "))));
+        }
+        let want = get("json_value").trim();
+        if rule != "exists" && want.is_empty() {
+            return Err(AppError::bad("Enter the value it should be compared with"));
+        }
+        if matches!(rule, "greater" | "at_least" | "less" | "at_most") && want.parse::<f64>().is_err() {
+            return Err(AppError::bad("Enter a number to compare with"));
+        }
+        Ok(())
+    }
+
+    /// A monitor for a single check, which is not stored.
+    pub fn unsaved(self) -> Monitor {
+        Monitor {
+            id: 0,
+            name: self.name,
+            kind: self.kind,
+            target: self.target,
+            interval_s: self.interval_s,
+            timeout_s: self.timeout_s,
+            retries: 0,
+            config: self.config,
+            paused: false,
+            group_name: String::new(),
+            share_token: None,
+            push_token: None,
+            created_at: 0,
+            updated_at: 0,
+            channel_ids: vec![],
+        }
     }
 }
 
@@ -398,6 +456,8 @@ pub struct StatusPage {
     pub created_at: i64,
     /// Overrides of the site-wide branding; empty fields inherit.
     pub brand: crate::brand::Brand,
+    /// "en" or "id". Empty follows the site.
+    pub language: String,
     pub monitors: Vec<PageMonitor>,
 }
 
@@ -408,7 +468,7 @@ pub struct PageMonitor {
     pub section: String,
 }
 
-pub const PAGE_COLS: &str = "id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,created_at,brand";
+pub const PAGE_COLS: &str = "id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,created_at,brand,language";
 
 impl StatusPage {
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
@@ -423,6 +483,7 @@ impl StatusPage {
             footer: r.get(7)?,
             created_at: r.get(8)?,
             brand: crate::brand::Brand::parse(&r.get::<_, String>(9)?),
+            language: r.get(10)?,
             monitors: vec![],
         })
     }

@@ -10,6 +10,7 @@ Add a channel under **Notifications**, and press **Send test** to see that it ar
 | `monitor.down`, `monitor.up` | A monitor broke, or works again |
 | `monitor.reminder` | It is still broken, and [nobody has reacted](#when-nobody-reacts). Off until you turn it on |
 | `monitor.cert_expiring` | An SSL certificate expires soon |
+| `monitor.domain_expiring` | A domain name expires soon |
 | `incident.created`, `incident.updated`, `incident.resolved` | Someone wrote or updated an [incident](incidents.md) and chose to notify |
 | `maintenance.scheduled`, `maintenance.started`, `maintenance.completed` | [Maintenance](incidents.md#maintenance) with **Send notifications** on |
 
@@ -62,8 +63,7 @@ reason. Messages that are still waiting are kept in the database, so they also g
 Only news from more than a day ago is dropped, with a line in the delivery log. In rare cases a message arrives
 twice, when nadi stops at the moment it is being sent.
 
-This is about your channels. Messages to subscribers of a status page are tried three times, and don't survive a
-restart.
+Messages to subscribers of a status page are tried three times. They survive a restart too.
 
 ## Webhook
 
@@ -81,7 +81,7 @@ nadi sends a `POST`, or a `PUT` if you prefer, with your own headers if you add 
   "maintenance": null,
   "dedup_key": "nadi-monitor-6",
   "timestamp": 1797877873732,
-  "source": { "name": "Acme", "app": "nadi", "version": "0.2.0" }
+  "source": { "name": "Acme", "app": "nadi", "version": "0.3.0" }
 }
 ```
 

@@ -8,6 +8,7 @@ use crate::auth::{CurrentUser, Role};
 use crate::db::placeholders;
 use crate::engine::{self, checks::CheckResult};
 use crate::error::{ApiResult, AppError};
+use crate::lang::Lang;
 use crate::markdown;
 use crate::models::*;
 use crate::limits::{client_ip, Limiter};
@@ -47,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .route("/badge/{token}/{kind}", get(badge))
         .route("/brand/{id}", get(brand::serve))
         .route("/api/push/{token}", get(push).post(push))
+        .route("/api/location/check", post(crate::elsewhere::check_for_another))
 }
 
 /// Admin-only preview of any page (including private ones).
@@ -160,7 +162,10 @@ struct PageData {
     page: StatusPage,
     monitors: Vec<PageMon>,
     indicator: &'static str,
+    /// For the JSON, which is the same in every language.
     headline: String,
+    lang: Lang,
+    own_words: String,
     active: Vec<(Incident, Option<Latest>)>,
     past: Vec<Incident>,
     maintenance: Vec<Maintenance>,
@@ -194,27 +199,27 @@ fn on_page(id: &str) -> String {
 }
 
 /// What the page says at the top: the worst of what the checks see and what the team has reported.
-fn headline(statuses: &[i8], incidents: &[&str]) -> (&'static str, String) {
+fn headline(statuses: &[i8], incidents: &[&str], lang: Lang) -> (&'static str, String) {
     let counted: Vec<i8> = statuses.iter().copied().filter(|s| *s >= 0).collect();
     let down = counted.iter().filter(|s| **s == DOWN).count();
     if down > 0 && down == counted.len() {
-        ("major_outage", "Major outage".into())
+        ("major_outage", lang.t("Major outage").into())
     } else if down > 0 {
-        ("partial_outage", format!("Partial outage: {down} of {} services down", counted.len()))
+        ("partial_outage", lang.f("Partial outage: {} of {} services down", &[&down.to_string(), &counted.len().to_string()]))
     } else if incidents.contains(&"critical") {
-        ("partial_outage", "We're working on a critical incident".into())
+        ("partial_outage", lang.t("We're working on a critical incident").into())
     } else if !incidents.is_empty() {
-        ("degraded", "We're working on an incident".into())
+        ("degraded", lang.t("We're working on an incident").into())
     } else if counted.contains(&PENDING) {
-        ("degraded", "Degraded performance".into())
+        ("degraded", lang.t("Degraded performance").into())
     } else if counted.contains(&MAINTENANCE) {
-        ("maintenance", "Under maintenance".into())
+        ("maintenance", lang.t("Under maintenance").into())
     } else if statuses.is_empty() {
-        ("operational", "Nothing to report yet".into())
+        ("operational", lang.t("Nothing to report yet").into())
     } else if counted.is_empty() {
-        ("unknown", "No recent data".into())
+        ("unknown", lang.t("No recent data").into())
     } else {
-        ("operational", "All systems operational".into())
+        ("operational", lang.t("All systems operational").into())
     }
 }
 
@@ -296,8 +301,10 @@ async fn build(app: &AppState, slug: String, require_public: bool) -> ApiResult<
     let (active, past): (Vec<_>, Vec<_>) = incidents.into_iter().partition(|(i, _)| i.status != "resolved");
     let statuses: Vec<i8> = monitors.iter().map(|m| m.status).collect();
     let severities: Vec<&str> = active.iter().map(|(i, _)| i.severity.as_str()).collect();
-    let (indicator, headline) = headline(&statuses, &severities);
-    Ok(PageData { page, monitors, indicator, headline, active, past: past.into_iter().map(|(i, _)| i).collect(), maintenance: maint })
+    let lang = Lang::of(&page.language, &app.settings.read().language);
+    let (indicator, own_words) = headline(&statuses, &severities, lang);
+    let headline = headline(&statuses, &severities, Lang::En).1;
+    Ok(PageData { page, monitors, indicator, headline, lang, own_words, active, past: past.into_iter().map(|(i, _)| i).collect(), maintenance: maint })
 }
 
 fn page_json(app: &AppState, d: &PageData) -> Value {
@@ -388,17 +395,35 @@ async fn preview(State(app): State<AppState>, u: CurrentUser, Path(slug): Path<S
 
 // ---------------------------------------------------------------- html
 
-fn layout(brand: &Brand, title: &str, body: &str, refresh: bool) -> Html<String> {
+fn site_lang(app: &AppState) -> Lang {
+    Lang::of("", &app.settings.read().language)
+}
+
+/// A status or severity as a word: "investigating" becomes "Investigating" or "Sedang diselidiki".
+fn word(lang: Lang, s: &str) -> String {
+    let s = label(s);
+    lang.known(&s).map(str::to_string).unwrap_or(s)
+}
+
+/// The first update of an incident is a sentence from nadi, unless the team wrote their own.
+fn own(lang: Lang, body: &str) -> &str {
+    lang.known(body.trim()).unwrap_or(body)
+}
+
+fn layout(lang: Lang, brand: &Brand, title: &str, body: &str, refresh: bool) -> Html<String> {
     Html(format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><link rel="icon" href="{icon}">
 <link rel="preload" href="/assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/public.css">{style}<meta name="color-scheme" content="light dark"></head>
 <body>{body}
 <script>{refresh}document.addEventListener('click',e=>{{const o=e.target.closest('[data-open]');if(o){{document.getElementById(o.dataset.open).showModal()}}const c=e.target.closest('[data-close]');if(c){{c.closest('dialog').close()}}}});
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{{const f=b.closest('form');f.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('on',x===b));f.querySelector('[name=kind]').value=b.dataset.tab;f.querySelectorAll('[data-pane]').forEach(p=>p.hidden=p.dataset.pane!==b.dataset.tab)}}));
-document.querySelectorAll('time[data-ts]').forEach(t=>{{const d=new Date(+t.dataset.ts);t.textContent=d.toLocaleString(undefined,{{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}});t.title=d.toString()}});</script>
+document.querySelectorAll('time[data-ts]').forEach(t=>{{const d=new Date(+t.dataset.ts);t.textContent=d.toLocaleString({locale},{{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}});t.title=d.toString()}});</script>
 </body></html>"#,
+        lang = lang.code(),
+        // In English, a visitor sees the date as they are used to.
+        locale = if lang == Lang::En { "undefined" } else { "document.documentElement.lang" },
         title = esc(title),
         icon = esc(&brand.icon_url()),
         style = brand.public_style(),
@@ -433,8 +458,8 @@ fn footer(extra: &str) -> String {
     )
 }
 
-fn time_tag(ts: i64) -> String {
-    format!(r#"<time data-ts="{ts}">{}</time>"#, fmt_time(ts))
+fn time_tag(lang: Lang, ts: i64) -> String {
+    format!(r#"<time data-ts="{ts}">{}</time>"#, lang.time(ts))
 }
 
 /// The shape says it too, so the state never depends on color alone.
@@ -448,34 +473,27 @@ fn glyph(indicator: &str) -> String {
     format!(r#"<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="{d}"/></svg>"#)
 }
 
-/// "in_progress" -> "In progress"
-fn label(s: &str) -> String {
-    let s = s.replace('_', " ");
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}
-
-fn status_word(s: i8) -> (&'static str, &'static str) {
+fn status_word(lang: Lang, s: i8) -> (&'static str, &'static str) {
     match s {
-        UP => ("up", "Operational"),
-        DOWN => ("down", "Outage"),
-        PENDING => ("pending", "Degraded"),
-        MAINTENANCE => ("maint", "Maintenance"),
-        PAUSED => ("paused", "Paused"),
-        _ => ("unknown", "No data"),
+        UP => ("up", lang.t("Operational")),
+        DOWN => ("down", lang.t("Outage")),
+        PENDING => ("pending", lang.t("Degraded")),
+        MAINTENANCE => ("maint", lang.t("Maintenance")),
+        PAUSED => ("paused", lang.t("Paused")),
+        _ => ("unknown", lang.t("No data")),
     }
 }
 
-fn bars(days: &[Option<(i64, i64)>], today: i64) -> String {
+fn bars(lang: Lang, days: &[Option<(i64, i64)>], today: i64) -> String {
     let mut out = String::with_capacity(days.len() * 90);
     for (i, d) in days.iter().enumerate() {
-        let date = fmt_date((today - (days.len() as i64 - 1 - i as i64)) * DAY_MS);
+        let date = lang.date((today - (days.len() as i64 - 1 - i as i64)) * DAY_MS);
         let (cls, tip) = match d {
-            None => ("none", format!("{date} · No data")),
+            None => ("none", format!("{date} · {}", lang.t("No data"))),
             Some((u, dn)) => {
                 let pct = if u + dn > 0 { *u as f64 / (u + dn) as f64 * 100.0 } else { 100.0 };
                 let cls = if *dn == 0 { "ok" } else if pct >= 98.0 { "warn" } else { "bad" };
-                (cls, format!("{date} · {pct:.2}% uptime"))
+                (cls, format!("{date} · {}", lang.f("{} uptime", &[&lang.percent(pct)])))
             }
         };
         out.push_str(&format!(r#"<i class="{cls}" data-tip="{}"></i>"#, esc(&tip)));
@@ -485,13 +503,13 @@ fn bars(days: &[Option<(i64, i64)>], today: i64) -> String {
 
 fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
     let today = day_of(now_ms());
-    let p = &d.page;
+    let (p, lang) = (&d.page, d.lang);
     let brand = p.brand.clone().or(&brand::site(app));
     let mut body = String::new();
     if preview && !p.is_public {
-        body.push_str(r#"<div class="preview-note">Private page. Only signed-in members can see it.</div>"#);
+        body.push_str(&format!(r#"<div class="preview-note">{}</div>"#, lang.t("Private page. Only signed-in members can see it.")));
     }
-    let subscribe_btn = if p.allow_subscribe && !preview { r#"<button class="btn cta" data-open="sub">Subscribe to updates</button>"# } else { "" };
+    let subscribe_btn = if p.allow_subscribe && !preview { format!(r#"<button class="btn cta" data-open="sub">{}</button>"#, lang.t("Subscribe to updates")) } else { String::new() };
     body.push_str(&format!(
         r#"<div class="wrap"><header class="top">{brand}{subscribe_btn}</header>"#,
         brand = header_brand(&brand, &p.title),
@@ -500,11 +518,11 @@ fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
         body.push_str(&format!(r#"<p class="lead">{}</p>"#, esc(&p.description)));
     }
     body.push_str(&format!(
-        r#"<section class="hero {ind}">{gl}<div><h1>{head}</h1><p>Updated {time}</p></div></section>"#,
+        r#"<section class="hero {ind}">{gl}<div><h1>{head}</h1><p>{time}</p></div></section>"#,
         ind = d.indicator,
         gl = glyph(d.indicator),
-        head = esc(&d.headline),
-        time = time_tag(now_ms()),
+        head = esc(&d.own_words),
+        time = lang.f("Updated {}", &[&time_tag(lang, now_ms())]),
     ));
 
     let mut active: Vec<_> = d.active.iter().collect();
@@ -515,25 +533,25 @@ fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
     });
     for (i, u) in active {
         body.push_str(&format!(
-            r#"<div class="inc {sev}"><div class="inc-h"><h3><a href="/status/{slug}/incidents/{id}">{title}</a></h3><span class="tag">{status}</span></div>{upd}<div class="meta">Started {time}</div></div>"#,
+            r#"<div class="inc {sev}"><div class="inc-h"><h3><a href="/status/{slug}/incidents/{id}">{title}</a></h3><span class="tag">{status}</span></div>{upd}<div class="meta">{time}</div></div>"#,
             sev = esc(&i.severity),
             slug = esc(&p.slug),
             id = i.id,
-            status = esc(&label(&i.status)),
+            status = esc(&word(lang, &i.status)),
             title = esc(&i.title),
-            upd = u.as_ref().map(|u| format!(r#"<div class="md">{}</div>"#, markdown::render(&u.body))).unwrap_or_default(),
-            time = time_tag(i.created_at),
+            upd = u.as_ref().map(|u| format!(r#"<div class="md">{}</div>"#, markdown::render(own(lang, &u.body)))).unwrap_or_default(),
+            time = lang.f("Started {}", &[&time_tag(lang, i.created_at)]),
         ));
     }
     // Work in progress matters now; planned work goes below the services.
     let (ongoing, planned): (Vec<_>, Vec<_>) = d.maintenance.iter().partition(|m| m.state == "in_progress");
     for m in ongoing {
         body.push_str(&format!(
-            r#"<div class="inc maint"><div class="inc-h"><h3>{title}</h3><span class="tag">Maintenance</span></div><div class="md">{desc}</div><div class="meta">{s} to {e}</div></div>"#,
+            r#"<div class="inc maint"><div class="inc-h"><h3>{title}</h3><span class="tag">{tag}</span></div><div class="md">{desc}</div><div class="meta">{span}</div></div>"#,
             title = esc(&m.title),
             desc = markdown::render(&m.description),
-            s = time_tag(m.starts_at),
-            e = time_tag(m.ends_at),
+            tag = lang.t("Maintenance"),
+            span = lang.f("{} to {}", &[&time_tag(lang, m.starts_at), &time_tag(lang, m.ends_at)]),
         ));
     }
 
@@ -549,45 +567,45 @@ fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
             body.push_str(&format!(r#"<h2 class="sec">{}</h2>"#, esc(&section)));
         }
         for m in d.monitors.iter().filter(|m| m.section == section) {
-            let (cls, word) = status_word(m.status);
+            let (cls, word) = status_word(lang, m.status);
             body.push_str(&format!(
                 r#"<div class="svc"><div class="svc-h"><span class="name">{name}</span><span class="st {cls}"><span class="dot"></span>{word}</span></div>
-<div class="bars">{bars}</div><div class="axis"><span>{days} days ago</span><span class="ut">{uptime}</span><span>Today</span></div></div>"#,
+<div class="bars">{bars}</div><div class="axis"><span>{days}</span><span class="ut">{uptime}</span><span>{today}</span></div></div>"#,
                 name = esc(&m.name),
-                bars = bars(&m.days, today),
-                days = DAYS,
-                uptime = m.uptime_90d.map(|u| format!("{u:.2}% uptime")).unwrap_or_else(|| "—".into()),
+                bars = bars(lang, &m.days, today),
+                days = lang.f("{} days ago", &[&DAYS.to_string()]),
+                today = lang.t("Today"),
+                uptime = m.uptime_90d.map(|u| lang.f("{} uptime", &[&lang.percent(u)])).unwrap_or_else(|| "—".into()),
             ));
         }
         body.push_str("</section>");
     }
     if d.monitors.is_empty() {
-        body.push_str(&blank_services());
+        body.push_str(&blank_services(lang));
     }
 
     if !planned.is_empty() {
-        body.push_str(r#"<section class="past"><h2 class="sec">Planned maintenance</h2>"#);
+        body.push_str(&format!(r#"<section class="past"><h2 class="sec">{}</h2>"#, lang.t("Planned maintenance")));
         for m in planned {
             body.push_str(&format!(
-                r#"<div class="plan"><div class="inc-h"><h3>{title}</h3><span class="meta">{s} to {e}</span></div><div class="md">{desc}</div></div>"#,
+                r#"<div class="plan"><div class="inc-h"><h3>{title}</h3><span class="meta">{span}</span></div><div class="md">{desc}</div></div>"#,
                 title = esc(&m.title),
                 desc = markdown::render(&m.description),
-                s = time_tag(m.starts_at),
-                e = time_tag(m.ends_at),
+                span = lang.f("{} to {}", &[&time_tag(lang, m.starts_at), &time_tag(lang, m.ends_at)]),
             ));
         }
         body.push_str("</section>");
     }
 
     if !d.past.is_empty() {
-        body.push_str(r#"<section class="past"><h2 class="sec">Past incidents</h2>"#);
+        body.push_str(&format!(r#"<section class="past"><h2 class="sec">{}</h2>"#, lang.t("Past incidents")));
         for i in &d.past {
             body.push_str(&format!(
-                r#"<a class="past-i" href="/status/{slug}/incidents/{id}"><span class="t">{title}</span><span class="meta">Resolved {time}</span></a>"#,
+                r#"<a class="past-i" href="/status/{slug}/incidents/{id}"><span class="t">{title}</span><span class="meta">{time}</span></a>"#,
                 slug = esc(&p.slug),
                 id = i.id,
                 title = esc(&i.title),
-                time = time_tag(i.resolved_at.unwrap_or(i.updated_at)),
+                time = lang.f("Resolved {}", &[&time_tag(lang, i.resolved_at.unwrap_or(i.updated_at))]),
             ));
         }
         body.push_str("</section>");
@@ -600,39 +618,46 @@ fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
     body.push_str(&footer(&extra));
     body.push_str("</div>");
     if p.allow_subscribe && !preview {
-        body.push_str(&subscribe_dialog(app, &p.slug));
+        body.push_str(&subscribe_dialog(app, lang, &p.slug));
     }
-    layout(&brand, &format!("{} status", p.title), &body, true)
+    layout(lang, &brand, &lang.f("{} status", &[&p.title]), &body, true)
 }
 
-fn subscribe_dialog(app: &AppState, slug: &str) -> String {
+fn subscribe_dialog(app: &AppState, lang: Lang, slug: &str) -> String {
     let email_ok = email::configured(&app.settings.read());
     let (email_tab, email_pane, default_kind) = if email_ok {
         (
-            r#"<button type="button" class="tab on" data-tab="email">Email</button>"#,
-            r#"<label data-pane="email">Email address<input type="email" name="email" placeholder="you@company.com" autocomplete="email"></label>"#,
+            format!(r#"<button type="button" class="tab on" data-tab="email">{}</button>"#, lang.t("Email")),
+            format!(r#"<label data-pane="email">{}<input type="email" name="email" placeholder="you@company.com" autocomplete="email"></label>"#, lang.t("Email address")),
             "email",
         )
     } else {
-        ("", "", "webhook")
+        (String::new(), String::new(), "webhook")
     };
     format!(
         r#"<dialog id="sub"><form method="post" action="/status/{slug}/subscribe">
-<div class="dlg-h"><h3>Get notified</h3><button type="button" class="x" data-close aria-label="Close">×</button></div>
-<p class="muted">We'll let you know when there's an outage, an incident update or scheduled maintenance.</p>
-<div class="tabs">{email_tab}<button type="button" class="tab {wh_on}" data-tab="webhook">Webhook</button></div>
+<div class="dlg-h"><h3>{t_title}</h3><button type="button" class="x" data-close aria-label="{t_close}">×</button></div>
+<p class="muted">{t_text}</p>
+<div class="tabs">{email_tab}<button type="button" class="tab {wh_on}" data-tab="webhook">{t_webhook}</button></div>
 <input type="hidden" name="kind" value="{default_kind}">{email_pane}
-<label data-pane="webhook" {wh_hidden}>Webhook URL<input type="url" name="webhook" placeholder="https://example.com/hooks/status"></label>
-<button class="btn primary" type="submit">Subscribe</button></form></dialog>"#,
+<label data-pane="webhook" {wh_hidden}>{t_url}<input type="url" name="webhook" placeholder="https://example.com/hooks/status"></label>
+<button class="btn primary" type="submit">{t_go}</button></form></dialog>"#,
+        t_title = lang.t("Get notified"),
+        t_close = lang.t("Close"),
+        t_text = lang.t("We'll let you know when there's an outage, an incident update or scheduled maintenance."),
+        t_webhook = lang.t("Webhook"),
+        t_url = lang.t("Webhook URL"),
+        t_go = lang.t("Subscribe"),
         slug = esc(slug),
         wh_on = if email_ok { "" } else { "on" },
         wh_hidden = if email_ok { "hidden" } else { "" },
     )
 }
 
-fn message_page(brand: &Brand, title: &str, text: &str, back: Option<&str>) -> Html<String> {
-    let link = back.map(|b| format!(r#"<a class="btn" href="{}">Back to status page</a>"#, esc(b))).unwrap_or_default();
+fn message_page(lang: Lang, brand: &Brand, title: &str, text: &str, back: Option<&str>) -> Html<String> {
+    let link = back.map(|b| format!(r#"<a class="btn" href="{}">{}</a>"#, esc(b), lang.t("Back to status page"))).unwrap_or_default();
     layout(
+        lang,
         brand,
         title,
         &format!(
@@ -647,44 +672,48 @@ fn message_page(brand: &Brand, title: &str, text: &str, back: Option<&str>) -> H
 }
 
 fn not_found_page(app: &AppState) -> Response {
-    (StatusCode::NOT_FOUND, message_page(&brand::site(app), "Page not found", "This status page doesn't exist or isn't public.", None)).into_response()
+    let lang = site_lang(app);
+    let page = message_page(lang, &brand::site(app), lang.t("Page not found"), lang.t("This status page doesn't exist or isn't public."), None);
+    (StatusCode::NOT_FOUND, page).into_response()
 }
 
-fn incident_html(i: &Incident, updates: &[IncidentUpdate], monitors: &[String], back: Option<String>) -> String {
+fn incident_html(lang: Lang, i: &Incident, updates: &[IncidentUpdate], monitors: &[String], back: Option<String>) -> String {
     let mut body = String::new();
     if let Some(b) = &back {
-        body.push_str(&format!(r#"<a class="back" href="{}">← All systems</a>"#, esc(b)));
+        body.push_str(&format!(r#"<a class="back" href="{}">{}</a>"#, esc(b), lang.t("← All systems")));
     }
     let resolved = i.status == "resolved";
     body.push_str(&format!(
         r#"<article class="incident"><div class="row"><span class="tag {st}">{status}</span><span class="tag plain">{sev}</span>{vis}</div><h1>{title}</h1>
-<p class="meta">Opened {opened}{res}{dur}</p>"#,
+<p class="meta">{when}</p>"#,
         st = if resolved { "ok" } else { "bad" },
-        status = esc(&label(&i.status)),
-        sev = esc(&label(&i.severity)),
-        vis = if i.visibility == "internal" { r#"<span class="tag plain">Internal</span>"# } else { "" },
+        status = esc(&word(lang, &i.status)),
+        sev = esc(&word(lang, &i.severity)),
+        vis = if i.visibility == "internal" { format!(r#"<span class="tag plain">{}</span>"#, lang.t("Internal")) } else { String::new() },
         title = esc(&i.title),
-        opened = time_tag(i.created_at),
-        res = i.resolved_at.map(|r| format!(", resolved {}", time_tag(r))).unwrap_or_default(),
-        dur = i.resolved_at.map(|r| format!(" after {}", fmt_duration(r - i.created_at))).unwrap_or_default(),
+        when = match i.resolved_at {
+            Some(r) => lang.f("Opened {}, resolved {} after {}", &[&time_tag(lang, i.created_at), &time_tag(lang, r), &lang.duration(r - i.created_at)]),
+            None => lang.f("Opened {}", &[&time_tag(lang, i.created_at)]),
+        },
     ));
     if !monitors.is_empty() {
         body.push_str(&format!(
-            r#"<p class="affected">Affected: {}</p>"#,
+            r#"<p class="affected">{} {}</p>"#,
+            lang.t("Affected:"),
             monitors.iter().map(|m| format!("<span class=chip>{}</span>", esc(m))).collect::<String>()
         ));
     }
     if !i.body.trim().is_empty() {
         body.push_str(&format!(r#"<div class="md report">{}</div>"#, markdown::render(&i.body)));
     }
-    body.push_str(r#"<h2 class="sec">Updates</h2><ol class="timeline">"#);
+    body.push_str(&format!(r#"<h2 class="sec">{}</h2><ol class="timeline">"#, lang.t("Updates")));
     for u in updates {
         body.push_str(&format!(
             r#"<li class="{st}"><div class="tl-h"><b>{status}</b>{time}</div><div class="md">{b}</div></li>"#,
             st = esc(&u.status),
-            status = esc(&label(&u.status)),
-            time = time_tag(u.created_at),
-            b = markdown::render(&u.body)
+            status = esc(&word(lang, &u.status)),
+            time = time_tag(lang, u.created_at),
+            b = markdown::render(own(lang, &u.body))
         ));
     }
     body.push_str("</ol></article>");
@@ -722,14 +751,15 @@ async fn public_incident(State(app): State<AppState>, Path((slug, id)): Path<(St
         })
         .await;
     let Ok((page, (i, ups, names))) = found else { return not_found_page(&app) };
+    let lang = Lang::of(&page.language, &app.settings.read().language);
     let brand = page.brand.clone().or(&brand::site(&app));
     let body = format!(
         r#"<div class="wrap"><header class="top">{brand}</header>{inc}{f}</div>"#,
         brand = header_brand(&brand, &page.title),
-        inc = incident_html(&i, &ups, &names, Some(format!("/status/{}", page.slug))),
+        inc = incident_html(lang, &i, &ups, &names, Some(format!("/status/{}", page.slug))),
         f = footer("")
     );
-    layout(&brand, &format!("{} · {}", i.title, page.title), &body, false).into_response()
+    layout(lang, &brand, &format!("{} · {}", i.title, page.title), &body, false).into_response()
 }
 
 async fn shared_incident(State(app): State<AppState>, Path(token): Path<String>) -> Response {
@@ -742,14 +772,15 @@ async fn shared_incident(State(app): State<AppState>, Path(token): Path<String>)
         .await;
     match found {
         Ok((i, ups, names)) => {
-            let brand = brand::site(&app);
+            let (lang, brand) = (site_lang(&app), brand::site(&app));
             let body = format!(
-                r#"<div class="wrap"><header class="top">{brand}<span class="shared">Shared incident</span></header>{inc}{f}</div>"#,
+                r#"<div class="wrap"><header class="top">{brand}<span class="shared">{shared}</span></header>{inc}{f}</div>"#,
+                shared = lang.t("Shared incident"),
                 brand = header_brand(&brand, &app.site_name()),
-                inc = incident_html(&i, &ups, &names, None),
+                inc = incident_html(lang, &i, &ups, &names, None),
                 f = footer("")
             );
-            layout(&brand, &i.title, &body, true).into_response()
+            layout(lang, &brand, &i.title, &body, true).into_response()
         }
         Err(_) => not_found_page(&app),
     }
@@ -792,15 +823,15 @@ async fn shared_monitor(State(app): State<AppState>, Path(token): Path<String>) 
         .flatten()
         .map(|b| (b["t"].as_i64().unwrap_or(0), b["s"].as_i64().unwrap_or(-1) as i8, b["l"].as_i64()))
         .collect();
-    let (cls, word) = status_word(status);
-    let brand = brand::site(&app);
-    let fmt = |v: &Value| v.as_f64().map(|u| format!("{u:.2}%")).unwrap_or_else(|| "—".into());
+    let (lang, brand) = (site_lang(&app), brand::site(&app));
+    let (cls, word) = status_word(lang, status);
+    let fmt = |v: &Value| v.as_f64().map(|u| lang.percent(u)).unwrap_or_else(|| "—".into());
     let body = format!(
-        r#"<div class="wrap"><header class="top">{brand}<span class="shared">Shared monitor</span></header>
-<section class="hero {hcls}">{gl}<div><h1>{name}</h1><p><span class="st {cls}">{word}</span> for {since}</p></div></section>
-<section class="stats"><div><b>{u24}</b><span>Uptime, 24h</span></div><div><b>{u7}</b><span>7 days</span></div><div><b>{u30}</b><span>30 days</span></div><div><b>{lat}</b><span>Response</span></div></section>
-<section class="list"><h2 class="sec">Response time</h2>{spark}</section>
-<section class="list"><h2 class="sec">Last 90 days</h2><div class="bars">{bars}</div><div class="axis"><span>90 days ago</span><span class="ut">{u90} uptime</span><span>Today</span></div></section>
+        r#"<div class="wrap"><header class="top">{brand}<span class="shared">{t_shared}</span></header>
+<section class="hero {hcls}">{gl}<div><h1>{name}</h1><p>{state}</p></div></section>
+<section class="stats"><div><b>{u24}</b><span>{t_24}</span></div><div><b>{u7}</b><span>{t_7}</span></div><div><b>{u30}</b><span>{t_30}</span></div><div><b>{lat}</b><span>{t_lat}</span></div></section>
+<section class="list"><h2 class="sec">{t_time}</h2>{spark}</section>
+<section class="list"><h2 class="sec">{t_90}</h2><div class="bars">{bars}</div><div class="axis"><span>{ago}</span><span class="ut">{u90}</span><span>{t_today}</span></div></section>
 {f}</div>"#,
         brand = header_brand(&brand, &app.site_name()),
         hcls = match status {
@@ -812,35 +843,46 @@ async fn shared_monitor(State(app): State<AppState>, Path(token): Path<String>) 
         },
         gl = glyph(match status { UP => "operational", MAINTENANCE => "maintenance", DOWN | PENDING => "down", _ => "unknown" }),
         name = esc(m["name"].as_str().unwrap_or("")),
-        since = fmt_duration(now_ms() - d["live"]["since"].as_i64().unwrap_or(now_ms())),
+        state = lang.f("{} for {}", &[&format!(r#"<span class="st {cls}">{word}</span>"#), &lang.duration(now_ms() - d["live"]["since"].as_i64().unwrap_or(now_ms()))]),
+        t_shared = lang.t("Shared monitor"),
+        t_24 = lang.t("Uptime, 24h"),
+        t_7 = lang.t("7 days"),
+        t_30 = lang.t("30 days"),
+        t_lat = lang.t("Response"),
+        t_time = lang.t("Response time"),
+        t_90 = lang.t("Last 90 days"),
+        t_today = lang.t("Today"),
+        ago = lang.f("{} days ago", &["90"]),
         u24 = fmt(&stats["uptime_24h"]),
         u7 = fmt(&stats["uptime_7d"]),
         u30 = fmt(&stats["uptime_30d"]),
-        u90 = fmt(&stats["uptime_90d"]),
+        u90 = lang.f("{} uptime", &[&fmt(&stats["uptime_90d"])]),
         lat = d["live"]["latency_ms"].as_i64().map(|l| format!("{l} ms")).unwrap_or_else(|| "—".into()),
-        spark = sparkline(&recent),
-        bars = bars(&days, today),
+        spark = sparkline(lang, &recent),
+        bars = bars(lang, &days, today),
         f = footer(""),
     );
-    layout(&brand, &format!("{} · Status", m["name"].as_str().unwrap_or("")), &body, true).into_response()
+    layout(lang, &brand, &lang.f("{} · Status", &[m["name"].as_str().unwrap_or("")]), &body, true).into_response()
 }
 
 /// The outline of a service list, shown until the page has services.
-fn blank_services() -> String {
+fn blank_services(lang: Lang) -> String {
     let bars = "<i></i>".repeat(45);
     let rows: String = [150, 104, 176]
         .iter()
         .map(|w| format!(r#"<div class="svc"><div class="svc-h"><b style="width:{w}px"></b><b style="width:72px"></b></div><div class="bars">{bars}</div></div>"#))
         .collect();
     format!(
-        r#"<section class="list blank"><div class="ghost" aria-hidden="true">{rows}</div><div><h2>No services here yet</h2><p>Their status and 90-day history show up here once they are added.</p></div></section>"#
+        r#"<section class="list blank"><div class="ghost" aria-hidden="true">{rows}</div><div><h2>{}</h2><p>{}</p></div></section>"#,
+        lang.t("No services here yet"),
+        lang.t("Their status and 90-day history show up here once they are added."),
     )
 }
 
-fn sparkline(points: &[(i64, i8, Option<i64>)]) -> String {
+fn sparkline(lang: Lang, points: &[(i64, i8, Option<i64>)]) -> String {
     let vals: Vec<(usize, i64)> = points.iter().enumerate().filter_map(|(i, p)| p.2.map(|l| (i, l))).collect();
     if vals.len() < 2 {
-        return r#"<div class="blank chart"><svg class="ghost" aria-hidden="true" viewBox="0 0 600 90" preserveAspectRatio="none"><path d="M0 58 C40 52 60 30 100 38 S160 66 210 56 S280 26 320 34 S390 64 430 52 S500 22 540 32 S580 52 600 44 V90 H0Z"/></svg><p>The chart starts after two successful checks.</p></div>"#.into();
+        return format!(r#"<div class="blank chart"><svg class="ghost" aria-hidden="true" viewBox="0 0 600 90" preserveAspectRatio="none"><path d="M0 58 C40 52 60 30 100 38 S160 66 210 56 S280 26 320 34 S390 64 430 52 S500 22 540 32 S580 52 600 44 V90 H0Z"/></svg><p>{}</p></div>"#, lang.t("The chart starts after two successful checks."));
     }
     let (w, h) = (600.0, 90.0);
     let max = vals.iter().map(|v| v.1).max().unwrap_or(1).max(1) as f64 * 1.15;
@@ -888,19 +930,20 @@ async fn subscribe(
     if !page.is_public || !page.allow_subscribe {
         return not_found_page(&app);
     }
+    let lang = Lang::of(&page.language, &app.settings.read().language);
     let brand = page.brand.clone().or(&brand::site(&app));
     let (kind, target) = match f.kind.as_str() {
         "email" => {
             let e = f.email.trim().to_lowercase();
             if e.len() > 254 || !valid_email(&e) || !email::configured(&app.settings.read()) {
-                return message_page(&brand, "Check that address", "Please enter a valid email address.", Some(&back)).into_response();
+                return message_page(lang, &brand, lang.t("Check that address"), lang.t("Please enter a valid email address."), Some(&back)).into_response();
             }
             ("email", e)
         }
         _ => {
             let u = f.webhook.trim().to_string();
             if !outside::acceptable(&u) {
-                return message_page(&brand, "Check that URL", "Webhook URLs must be valid https:// addresses on the public internet.", Some(&back)).into_response();
+                return message_page(lang, &brand, lang.t("Check that URL"), lang.t("Webhook URLs must be valid https:// addresses on the public internet."), Some(&back)).into_response();
             }
             ("webhook", u)
         }
@@ -910,17 +953,17 @@ async fn subscribe(
     static PER_ADDRESS: LazyLock<Limiter> = LazyLock::new(|| Limiter::new(2, Duration::from_secs(3600)));
     static OVERALL: LazyLock<Limiter> = LazyLock::new(|| Limiter::new(300, Duration::from_secs(3600)));
     if !PER_VISITOR.hit(&client_ip(peer, &headers).to_string()) || !OVERALL.hit("") {
-        let page = message_page(&brand, "Too many tries", "Please wait a few minutes, then try again.", Some(&back));
+        let page = message_page(lang, &brand, lang.t("Too many tries"), lang.t("Please wait a few minutes, then try again."), Some(&back));
         return (StatusCode::TOO_MANY_REQUESTS, page).into_response();
     }
     let first = PER_ADDRESS.hit(&target);
     if kind == "webhook" {
         // The address has to answer once, so nobody can sign up a server that knows nothing about it.
-        let hello = json!({ "event": "subscription.confirm", "title": format!("Subscribed to {}", page.title), "message": "This address will receive a POST for every update on the status page.",
+        let hello = json!({ "event": "subscription.confirm", "title": lang.f("Subscribed to {}", &[&page.title]), "message": lang.t("This address will receive a POST for every update on the status page."),
             "severity": "info", "timestamp": now_ms(), "status_page": { "title": page.title, "url": format!("{}{back}", app.public_url()) } });
         let answered = first && outside::post(&app, &target, &hello).await.is_ok();
         if !answered {
-            return message_page(&brand, "That webhook didn't answer", "We sent it a test message and expected a 2xx answer. Check the URL, then try again later.", Some(&back)).into_response();
+            return message_page(lang, &brand, lang.t("That webhook didn't answer"), lang.t("We sent it a test message and expected a 2xx answer. Check the URL, then try again later."), Some(&back)).into_response();
         }
     }
     let confirmed = kind == "webhook";
@@ -943,11 +986,11 @@ async fn subscribe(
         .await;
     let (token, already) = match stored {
         Ok(Some(v)) => v,
-        Ok(None) => return message_page(&brand, "Subscriptions are full", "This page can't take more subscribers right now.", Some(&back)).into_response(),
+        Ok(None) => return message_page(lang, &brand, lang.t("Subscriptions are full"), lang.t("This page can't take more subscribers right now."), Some(&back)).into_response(),
         Err(e) => return e.into_response(),
     };
     if confirmed {
-        return message_page(&brand, "You're subscribed", "Your webhook will receive a JSON POST for every update on this page.", Some(&back)).into_response();
+        return message_page(lang, &brand, lang.t("You're subscribed"), lang.t("Your webhook will receive a JSON POST for every update on this page."), Some(&back)).into_response();
     }
     if !already && first {
         // Sent in the background, so the answer doesn't tell strangers who is subscribed.
@@ -955,22 +998,23 @@ async fn subscribe(
         tokio::spawn(async move {
             let base = app.public_url();
             let link = format!("{base}/subscribe/confirm/{token}");
-            let title = format!("Confirm your subscription to {}", page.title);
-            let alert = Alert::new("subscription.confirm", &title, "Open the link below to start receiving status updates. If you didn't ask for this, you can ignore this email.", "info").url(link.clone());
+            let title = lang.f("Confirm your subscription to {}", &[&page.title]);
+            let alert = Alert::new("subscription.confirm", &title, lang.t("Open the link below to start receiving status updates. If you didn't ask for this, you can ignore this email."), "info").url(link.clone());
             let settings = app.settings.read().clone();
-            let html = email::render(&alert, &page.title, &brand, &base, None).replace("View details", "Confirm subscription");
+            let html = email::render(&alert, &page.title, &brand, &base, None, lang).replace(lang.t("View details"), lang.t("Confirm subscription"));
             let text = format!("{title}:\n{link}");
             if let Err(f) = email::send(&settings, &[target], &email::Mail { subject: &title, text: &text, html: &html, unsubscribe: None }).await {
                 tracing::warn!("subscription email failed: {}", f.message);
             }
         });
     }
-    message_page(&brand, "Check your inbox", "If this address isn't subscribed yet, you'll get an email with a link to confirm it.", Some(&back)).into_response()
+    message_page(lang, &brand, lang.t("Check your inbox"), lang.t("If this address isn't subscribed yet, you'll get an email with a link to confirm it."), Some(&back)).into_response()
 }
 
 /// Mail scanners open every link in a message, so opening one only asks. The button does the work.
-fn ask_page(brand: &Brand, title: &str, text: &str, button: &str) -> Response {
+fn ask_page(lang: Lang, brand: &Brand, title: &str, text: &str, button: &str) -> Response {
     layout(
+        lang,
         brand,
         title,
         &format!(
@@ -986,15 +1030,15 @@ fn ask_page(brand: &Brand, title: &str, text: &str, button: &str) -> Response {
     .into_response()
 }
 
-/// The page a subscription belongs to: title, slug and branding.
-async fn subscription(app: &AppState, token: String) -> Option<(String, String, Brand)> {
-    let site = brand::site(app);
+/// The page a subscription belongs to: title, slug, branding and language.
+async fn subscription(app: &AppState, token: String) -> Option<(String, String, Brand, Lang)> {
+    let (site, language) = (brand::site(app), app.settings.read().language.clone());
     app.db
         .call(move |c| {
-            let row = c.query_row("SELECT p.title, p.slug, p.brand FROM subscribers s JOIN status_pages p ON p.id=s.page_id WHERE s.token=?", [&token], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            let row = c.query_row("SELECT p.title, p.slug, p.brand, p.language FROM subscribers s JOIN status_pages p ON p.id=s.page_id WHERE s.token=?", [&token], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
             })?;
-            Ok((row.0, row.1, Brand::parse(&row.2).or(&site)))
+            Ok((row.0, row.1, Brand::parse(&row.2).or(&site), Lang::of(&row.3, &language)))
         })
         .await
         .ok()
@@ -1002,7 +1046,9 @@ async fn subscription(app: &AppState, token: String) -> Option<(String, String, 
 
 async fn ask_confirm(State(app): State<AppState>, Path(token): Path<String>) -> Response {
     match subscription(&app, token).await {
-        Some((title, _, brand)) => ask_page(&brand, "Confirm your subscription", &format!("Get an email about outages, incidents and maintenance on {title}."), "Confirm subscription"),
+        Some((title, _, brand, lang)) => {
+            ask_page(lang, &brand, lang.t("Confirm your subscription"), &lang.f("Get an email about outages, incidents and maintenance on {}.", &[&title]), lang.t("Confirm subscription"))
+        }
         None => not_found_page(&app),
     }
 }
@@ -1013,8 +1059,8 @@ async fn confirm(State(app): State<AppState>, Path(token): Path<String>) -> Resp
         return e.into_response();
     }
     match subscription(&app, token).await {
-        Some((_, slug, brand)) => {
-            message_page(&brand, "Subscription confirmed", "You'll now receive updates about outages, incidents and maintenance.", Some(&format!("/status/{slug}"))).into_response()
+        Some((_, slug, brand, lang)) => {
+            message_page(lang, &brand, lang.t("Subscription confirmed"), lang.t("You'll now receive updates about outages, incidents and maintenance."), Some(&format!("/status/{slug}"))).into_response()
         }
         None => not_found_page(&app),
     }
@@ -1022,17 +1068,20 @@ async fn confirm(State(app): State<AppState>, Path(token): Path<String>) -> Resp
 
 async fn ask_unsubscribe(State(app): State<AppState>, Path(token): Path<String>) -> Response {
     match subscription(&app, token).await {
-        Some((title, _, brand)) => ask_page(&brand, "Unsubscribe?", &format!("You won't receive any more updates from {title}."), "Unsubscribe"),
-        None => message_page(&brand::site(&app), "Unsubscribed", "This address is no longer subscribed.", None).into_response(),
+        Some((title, _, brand, lang)) => ask_page(lang, &brand, lang.t("Unsubscribe?"), &lang.f("You won't receive any more updates from {}.", &[&title]), lang.t("Unsubscribe")),
+        None => {
+            let lang = site_lang(&app);
+            message_page(lang, &brand::site(&app), lang.t("Unsubscribed"), lang.t("This address is no longer subscribed."), None).into_response()
+        }
     }
 }
 
 async fn unsubscribe(State(app): State<AppState>, Path(token): Path<String>) -> Response {
-    let brand = subscription(&app, token.clone()).await.map(|s| s.2).unwrap_or_else(|| brand::site(&app));
+    let (brand, lang) = subscription(&app, token.clone()).await.map(|s| (s.2, s.3)).unwrap_or_else(|| (brand::site(&app), site_lang(&app)));
     if let Err(e) = app.db.call(move |c| Ok(c.execute("DELETE FROM subscribers WHERE token=?", [token])?)).await {
         return e.into_response();
     }
-    message_page(&brand, "Unsubscribed", "You won't receive any more updates from this status page.", None).into_response()
+    message_page(lang, &brand, lang.t("Unsubscribed"), lang.t("You won't receive any more updates from this status page."), None).into_response()
 }
 
 // ---------------------------------------------------------------- badges
@@ -1106,7 +1155,7 @@ async fn push(State(app): State<AppState>, Path(token): Path<String>, Query(q): 
     if let Some(l) = app.live.write().get_mut(&m.id) {
         l.last_push = Some(now_ms());
     }
-    let res = CheckResult { ok, latency_ms: q.ping.map(|p| p.clamp(0, DAY_MS)), message: msg, certs: vec![] };
+    let res = CheckResult { ok, latency_ms: q.ping.map(|p| p.clamp(0, DAY_MS)), message: msg, certs: vec![], domain: None, unsure: false };
     // A job that says it failed has failed. Its next run may be a day away, so there is nothing to wait for.
     let retries = if ok { m.retries } else { 0 };
     engine::process_result(&app, &Arc::new(m), res, retries).await;
@@ -1119,13 +1168,13 @@ mod tests {
 
     #[test]
     fn headlines_include_what_the_team_reported() {
-        assert_eq!(headline(&[UP, UP], &[]).0, "operational");
-        assert_eq!(headline(&[UP, UP], &["major"]).0, "degraded");
-        assert_eq!(headline(&[UP, UP], &["minor", "critical"]).0, "partial_outage");
-        assert_eq!(headline(&[UP, DOWN], &[]).0, "partial_outage");
-        assert_eq!(headline(&[DOWN, PAUSED], &[]).0, "major_outage");
-        assert_eq!(headline(&[UNKNOWN, PAUSED], &[]).0, "unknown");
-        assert_eq!(headline(&[], &[]).0, "operational");
+        assert_eq!(headline(&[UP, UP], &[], Lang::En).0, "operational");
+        assert_eq!(headline(&[UP, UP], &["major"], Lang::En).0, "degraded");
+        assert_eq!(headline(&[UP, UP], &["minor", "critical"], Lang::En).0, "partial_outage");
+        assert_eq!(headline(&[UP, DOWN], &[], Lang::En).0, "partial_outage");
+        assert_eq!(headline(&[DOWN, PAUSED], &[], Lang::En).0, "major_outage");
+        assert_eq!(headline(&[UNKNOWN, PAUSED], &[], Lang::En).0, "unknown");
+        assert_eq!(headline(&[], &[], Lang::En).0, "operational");
     }
 
     #[test]

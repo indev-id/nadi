@@ -6,6 +6,7 @@
 use crate::app::{Settings, DOWN, MAINTENANCE, PENDING, UP};
 use crate::brand::{self, Brand};
 use crate::engine::checks::CheckResult;
+use crate::engine::domain::Registration;
 use crate::models::{Channel, Monitor};
 use crate::util::{day_of, now_ms, sha256_hex, DAY_MS};
 use rand::rngs::StdRng;
@@ -55,7 +56,7 @@ pub fn banner(listen: &str, public: Option<&str>) {
         ("aurora", "all good, violet"),
         ("lumen", "major outage, orange"),
         ("harbor", "maintenance, teal, wide logo"),
-        ("kopi", "degraded, brown"),
+        ("kopi", "degraded, brown, in Indonesian"),
     ] {
         println!("  Status page   http://localhost:{p}/status/{slug:<8} {what}");
     }
@@ -75,6 +76,8 @@ fn ok_message(kind: &str) -> &'static str {
     match kind {
         "http" => "HTTP 200",
         "keyword" => "HTTP 200, keyword found",
+        "json" => "status is ok",
+        "domain" => "Registered. The registry of .de doesn't publish until when",
         "tls" => "The certificate is valid",
         "tcp" => "Connected",
         "ping" => "Reply received",
@@ -93,12 +96,23 @@ pub fn check(m: &Monitor) -> CheckResult {
         let ms = latency(m.cfg_i64("demo_ms").unwrap_or(70), now_ms(), r);
         CheckResult::up(Duration::from_millis(ms as u64), ok_message(&m.kind))
     };
-    if m.kind == "push" {
+    if matches!(m.kind.as_str(), "push" | "domain") {
         res.latency_ms = None;
+    }
+    if mode == "alone" {
+        res = CheckResult { unsure: true, ..CheckResult::down(m.cfg_str("demo_msg").unwrap_or_default()) };
+    }
+    if let Some(days) = m.cfg_i64("demo_domain_days") {
+        let expires_at = now_ms() + days * DAY_MS;
+        res.message = format!("{} {}", if days < 0 { "The domain name expired on" } else { "Registered until" }, crate::util::fmt_date(expires_at));
+        res.domain = Some(Registration { expires_at, registrar: "Example Registrar".into() });
     }
     if let Some(days) = m.cfg_i64("demo_cert_days") {
         let address = m.target.split("://").last().unwrap_or_default();
         let host = address.split(['/', ':']).next().unwrap_or_default().to_string();
+        if days < 0 {
+            res.message = format!("The SSL certificate of {host} expired on {}", crate::util::fmt_date(now_ms() + days * DAY_MS));
+        }
         let names = vec![host.clone()];
         res.certs.push(crate::engine::tls::Cert { host, expires_at: now_ms() + days * DAY_MS, issuer: "Let's Encrypt".into(), names });
     }
@@ -126,6 +140,8 @@ struct Mon {
     ms: i64,
     msg: &'static str,
     cert: Option<i64>,
+    /// Days until the domain name expires.
+    domain: Option<i64>,
     /// Current state started this many minutes ago (only for monitors that aren't up).
     since_min: i64,
     /// Past outages: (minutes ago it started, minutes it lasted).
@@ -134,7 +150,7 @@ struct Mon {
     days: i64,
 }
 
-const D: Mon = Mon { name: "", group: "", kind: "http", target: "", interval: 60, mode: "up", ms: 80, msg: "", cert: None, since_min: 0, outages: &[], days: 90 };
+const D: Mon = Mon { name: "", group: "", kind: "http", target: "", interval: 60, mode: "up", ms: 80, msg: "", cert: None, domain: None, since_min: 0, outages: &[], days: 90 };
 const DAY: i64 = 1440;
 
 #[rustfmt::skip]
@@ -142,7 +158,7 @@ const MONITORS: &[Mon] = &[
     // Production: ids 1-5
     Mon { name: "Website", group: "Production", target: "https://www.acme.test", ms: 84, cert: Some(63), outages: &[(41 * DAY, 18)], ..D },
     Mon { name: "Public API", group: "Production", target: "https://api.acme.test/v1/health", interval: 30, ms: 46, cert: Some(63), outages: &[(12 * DAY + 300, 74), (55 * DAY, 9)], ..D },
-    Mon { name: "Checkout", group: "Production", target: "https://pay.acme.test/health", interval: 30, mode: "down", ms: 130, msg: "HTTP 503 (expected 200-299)", cert: Some(63), since_min: 42, outages: &[(8 * DAY, 22), (30 * DAY, 200)], ..D },
+    Mon { name: "Checkout", group: "Production", target: "https://pay.acme.test/health", interval: 30, mode: "down", ms: 130, msg: "HTTP 503 (expected 200-299). Singapore can't reach it either", cert: Some(63), since_min: 42, outages: &[(8 * DAY, 22), (30 * DAY, 200)], ..D },
     Mon { name: "Dashboard login", group: "Production", kind: "keyword", target: "https://app.acme.test/login", ms: 210, cert: Some(63), outages: &[(20 * DAY, 35)], ..D },
     Mon { name: "Search", group: "Production", target: "https://search.acme.test/ping", mode: "degraded", ms: 320, msg: "Timed out after 10s", cert: Some(63), since_min: 6, outages: &[(3 * DAY, 48), (17 * DAY, 15), (18 * DAY, 20)], ..D },
     // Infrastructure: 6-10
@@ -170,10 +186,21 @@ const MONITORS: &[Mon] = &[
     Mon { name: "Booking engine", group: "Harbor Lines", target: "https://book.harbor.test", mode: "maintenance", ms: 150, cert: Some(40), since_min: 12, ..D },
     Mon { name: "Boarding API", group: "Harbor Lines", target: "https://boarding.harbor.test/health", ms: 75, cert: Some(40), outages: &[(22 * DAY, 60)], ..D },
     // Kopi: 24-25, degraded
-    Mon { name: "Online orders", group: "Kopi Senja", target: "https://order.kopi.test", mode: "degraded", ms: 260, msg: "HTTP 504 (expected 200-299)", cert: Some(33), since_min: 4, outages: &[(4 * DAY, 55), (28 * DAY, 25)], ..D },
-    Mon { name: "Loyalty app", group: "Kopi Senja", target: "https://app.kopi.test/health", ms: 140, cert: Some(33), ..D },
+    Mon { name: "Pesanan online", group: "Kopi Senja", target: "https://order.kopi.test", mode: "degraded", ms: 260, msg: "HTTP 504 (expected 200-299)", cert: Some(33), since_min: 4, outages: &[(4 * DAY, 55), (28 * DAY, 25)], ..D },
+    Mon { name: "Aplikasi poin", group: "Kopi Senja", target: "https://app.kopi.test/health", ms: 140, cert: Some(33), ..D },
     // 26: on no status page
     Mon { name: "Mail certificate", group: "Infrastructure", kind: "tls", target: "mail.acme.test:465", interval: 3600, ms: 64, cert: Some(12), ..D },
+    // JSON values: 27-28
+    Mon { name: "API health report", group: "Production", kind: "json", target: "https://api.acme.test/v1/status", ms: 52, cert: Some(63), outages: &[(12 * DAY + 296, 70)], ..D },
+    Mon { name: "Order queue", group: "Jobs", kind: "json", target: "https://api.acme.test/v1/queues", mode: "down", ms: 61, msg: "queues.orders.waiting is 1840 (expected at most 500)", since_min: 26, outages: &[(19 * DAY, 45)], ..D },
+    // Domain names: 29-32, one of each kind of answer
+    Mon { name: "acme.test", group: "Domain names", kind: "domain", target: "acme.test", interval: 86400, domain: Some(412), ..D },
+    Mon { name: "kopisenja.test", group: "Domain names", kind: "domain", target: "kopisenja.test", interval: 86400, domain: Some(12), ..D },
+    Mon { name: "Summer campaign", group: "Domain names", kind: "domain", target: "acme-summer.test", interval: 86400, mode: "down", msg: "The domain name expired", domain: Some(-2), since_min: 2 * DAY, ..D },
+    Mon { name: "German shop", group: "Domain names", kind: "domain", target: "acme-shop.de", interval: 86400, ..D },
+    // 33: only this server has the problem. 34: a certificate that has expired
+    Mon { name: "Partner API", group: "Third-party", target: "https://api.partner.test/v3/ping", mode: "alone", ms: 190, msg: "Works from Singapore, but not from here: Timed out after 10s", cert: Some(54), since_min: 5, ..D },
+    Mon { name: "Old mail server", group: "Infrastructure", kind: "tls", target: "mail-old.acme.test:993", interval: 3600, mode: "down", ms: 70, msg: "The SSL certificate of mail-old.acme.test expired", cert: Some(-1), since_min: DAY, ..D },
 ];
 
 fn seed(c: &Connection) -> Result<(), crate::error::AppError> {
@@ -193,6 +220,12 @@ fn seed(c: &Connection) -> Result<(), crate::error::AppError> {
         // Makes email subscriptions available; sending is simulated.
         smtp_host: "smtp.acme.test".into(),
         smtp_from: "Acme Status <status@acme.test>".into(),
+        // What guards nadi itself. Nothing is called for real.
+        heartbeat_url: "https://hc-ping.test/5f0cb1f2-acme".into(),
+        location_url: "https://nadi-sg.acme.test".into(),
+        location_name: "Singapore".into(),
+        location_key: "demo".into(),
+        location_for_others: sha256_hex(&crate::util::random_token(20)),
         remind_every_min: 30,
         escalate_after_min: 60,
         escalate_channels: vec![6],
@@ -267,9 +300,22 @@ fn monitor(c: &Connection, id: i64, m: &Mon, now: i64, rng: &mut StdRng) -> Resu
     if let Some(d) = m.cert {
         cfg["demo_cert_days"] = d.into();
     }
+    if let Some(d) = m.domain {
+        cfg["demo_domain_days"] = d.into();
+    }
     match m.kind {
         "keyword" => cfg["keyword"] = "Sign in".into(),
         "dns" => cfg["record_type"] = "A".into(),
+        "json" if m.mode == "down" => {
+            cfg["json_path"] = "queues.orders.waiting".into();
+            cfg["json_rule"] = "at_most".into();
+            cfg["json_value"] = "500".into();
+        }
+        "json" => {
+            cfg["json_path"] = "status".into();
+            cfg["json_rule"] = "equals".into();
+            cfg["json_value"] = "ok".into();
+        }
         _ => {}
     }
     // An unreachable retry limit keeps a monitor in the "degraded" state for as long as the demo runs.
@@ -289,7 +335,7 @@ fn monitor(c: &Connection, id: i64, m: &Mon, now: i64, rng: &mut StdRng) -> Resu
     // Status at any point in time, in minutes before now.
     let current = match m.mode {
         "down" => DOWN,
-        "degraded" => PENDING,
+        "degraded" | "alone" => PENDING,
         "maintenance" => MAINTENANCE,
         _ => UP,
     };
@@ -322,7 +368,7 @@ fn monitor(c: &Connection, id: i64, m: &Mon, now: i64, rng: &mut StdRng) -> Resu
     while min > end {
         let ts = now - min * MIN + rng.random_range(0..20_000);
         let s = status_at(min);
-        let l = (s == UP && m.kind != "push").then(|| latency(m.ms, ts, rng.random()));
+        let l = (s == UP && !matches!(m.kind, "push" | "domain")).then(|| latency(m.ms, ts, rng.random()));
         let msg = if s == UP { ok_message(m.kind) } else { reason };
         hb.execute(params![id, ts, s, l, if s == MAINTENANCE { "Under maintenance" } else { msg }])?;
         min -= if min > DAY { 15.max(step) } else { step };
@@ -346,7 +392,7 @@ fn monitor(c: &Connection, id: i64, m: &Mon, now: i64, rng: &mut StdRng) -> Resu
 }
 
 fn maintenance(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
-    let list: [(&str, &str, i64, i64, &[i64]); 11] = [
+    let list: [(&str, &str, i64, i64, &[i64]); 12] = [
         ("Redis 8 upgrade", "Rolling the cache cluster to **Redis 8**. Pages may load slightly slower until caches warm up.", -30, 90, &[7]),
         ("Booking engine migration", "We're moving bookings to new hardware. **New bookings are paused** until we're done. Existing tickets stay valid.", -12, 108, &[22]),
         ("Website CDN switch", "No downtime expected. DNS changes may take a few minutes to reach you.", 2 * DAY, 2 * DAY + 60, &[1, 10]),
@@ -358,6 +404,7 @@ fn maintenance(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
         ("Load balancer upgrade", "Moved to the new load balancers without downtime.", -6 * DAY - 180, -6 * DAY - 120, &[1, 2]),
         ("Customer export migration", "Exports moved to a read replica.", -13 * DAY, -13 * DAY + 150, &[15]),
         ("PostgreSQL 17 upgrade", "Minor version upgrade with one short failover.", -34 * DAY, -34 * DAY + 90, &[6]),
+        ("Pembaruan sistem kasir", "Pemesanan online **ditutup sementara**. Semua gerai tetap buka seperti biasa.", 3 * DAY, 3 * DAY + 90, &[24, 25]),
     ];
     for (i, (title, desc, start, end, mons)) in list.into_iter().enumerate() {
         c.execute(
@@ -396,7 +443,7 @@ const INCIDENTS: &[Inc] = &[
     Inc { title: "Checkout is failing for some customers", severity: "critical", visibility: "public", auto: false, acked: true, start: 41, monitors: &[3], tags: &["payments", "deploy"], body: "Some customers can't complete a purchase.\n\n**What works:** browsing, carts and saved items.\n\n**What doesn't:** card payments and gift cards.\n\nNo payments are lost. If you were charged without a confirmation, the charge is reversed automatically within 24 hours.", updates: &[(0, "investigating", "We're investigating failed payments at checkout."), (14, "identified", "The payment service is rejecting requests after a certificate change. We're deploying a fix."), (33, "identified", "The fix is deployed to **2 of 3** regions. Expect full recovery within 20 minutes.")] },
     Inc { title: "Search is slower than usual", severity: "minor", visibility: "public", auto: false, acked: false, start: 6, monitors: &[5], tags: &["performance"], body: "Search results may take several seconds to load.", updates: &[(1, "investigating", "We're investigating slow search results.")] },
     Inc { title: "Card and bank payments are unavailable", severity: "critical", visibility: "public", auto: false, acked: true, start: 16, monitors: &[20, 21], tags: &["payments", "network"], body: "Lumen Pay can't process **card payments** or **bank transfers** right now. Please don't retry payments that show as pending.", updates: &[(1, "investigating", "We're aware of a full outage and all teams are working on it."), (11, "identified", "Our network provider confirmed a fault in the primary data center. We're failing over.")] },
-    Inc { title: "Online orders are timing out", severity: "major", visibility: "public", auto: false, acked: false, start: 4, monitors: &[24], tags: &["performance"], body: "Ordering online may fail or take longer than usual. You can still order at the counter in every store.", updates: &[(1, "investigating", "We're looking into slow orders.")] },
+    Inc { title: "Pesanan online sering gagal", severity: "major", visibility: "public", auto: false, acked: false, start: 4, monitors: &[24], tags: &["performance"], body: "Pesanan online bisa gagal atau lebih lama dari biasanya. Anda tetap bisa memesan langsung di semua gerai.", updates: &[(1, "investigating", "Kami sedang mencari penyebab pesanan yang lambat.")] },
     Inc { title: "Checkout returned errors after a deploy", severity: "critical", visibility: "public", auto: false, acked: true, start: 8 * DAY + 190, monitors: &[3], tags: &["payments", "deploy", "postmortem"], body: "A release removed a field the payment form still used. We rolled back within **23 minutes**.", updates: &[(2, "investigating", "Payments are failing at checkout."), (9, "identified", "The latest release is the cause. We're rolling back."), (23, "resolved", "The rollback is complete and payments work again.")] },
     Inc { title: "Payments provider is slow to respond", severity: "minor", visibility: "internal", auto: false, acked: true, start: 6 * DAY + 20, monitors: &[13], tags: &["payments", "third-party"], body: "Their status page confirms degraded performance. Nothing for us to do but wait.", updates: &[(3, "monitoring", "Reported by the provider. We're watching it."), (34, "resolved", "Response times are back to normal.")] },
     Inc { title: "CDN is down", severity: "major", visibility: "internal", auto: true, acked: true, start: 5 * DAY + 400, monitors: &[10], tags: &["network"], body: "nadi detected that **CDN** stopped responding.\n\n> Connection reset by peer", updates: &[(0, "investigating", "Monitor failed: Connection reset by peer"), (7, "resolved", "Monitor recovered automatically after 7m.")] },
@@ -404,6 +451,9 @@ const INCIDENTS: &[Inc] = &[
     Inc { title: "Invoice worker ran out of memory", severity: "major", visibility: "internal", auto: false, acked: true, start: 15 * DAY, monitors: &[12], tags: &["jobs", "capacity"], body: "A very large customer export used all available memory. Exports now run in batches.", updates: &[(6, "identified", "One export needs more memory than the worker has."), (90, "resolved", "The export now runs in batches and the queue is empty.")] },
     Inc { title: "Dashboard sign-in unavailable", severity: "critical", visibility: "public", auto: false, acked: true, start: 20 * DAY, monitors: &[4], tags: &["deploy", "postmortem"], body: "An expired signing key blocked every new session for **35 minutes**. Keys now rotate automatically.", updates: &[(3, "investigating", "Nobody can sign in. We're on it."), (18, "identified", "A signing key expired. We're replacing it."), (35, "resolved", "Sign-in works again for everyone.")] },
     Inc { title: "Packet loss at the edge", severity: "major", visibility: "internal", auto: false, acked: true, start: 26 * DAY, monitors: &[8, 10], tags: &["network"], body: "One upstream carrier dropped about 4% of packets. Traffic was moved to the second carrier.", updates: &[(4, "investigating", "Seeing packet loss on one carrier."), (11, "resolved", "Traffic moved to the other carrier.")] },
+    Inc { title: "Order queue is down", severity: "major", visibility: "internal", auto: true, acked: false, start: 26, monitors: &[28], tags: &["queue"], body: "nadi detected that **Order queue** stopped responding.\n\n> queues.orders.waiting is 1840 (expected at most 500)", updates: &[(0, "investigating", "Monitor failed: queues.orders.waiting is 1840 (expected at most 500)")] },
+    Inc { title: "Summer campaign is down", severity: "major", visibility: "internal", auto: true, acked: true, start: 2 * DAY, monitors: &[31], tags: &["domain"], body: "nadi detected that **Summer campaign** stopped responding.\n\n> The domain name expired", updates: &[(0, "investigating", "Monitor failed: The domain name expired")] },
+    Inc { title: "Old mail server is down", severity: "major", visibility: "internal", auto: true, acked: true, start: DAY, monitors: &[34], tags: &["email"], body: "nadi detected that **Old mail server** stopped responding.\n\n> The SSL certificate of mail-old.acme.test expired", updates: &[(0, "investigating", "Monitor failed: The SSL certificate of mail-old.acme.test expired")] },
 ];
 
 fn incidents(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
@@ -454,19 +504,19 @@ fn pages(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
     type Page<'a> = (&'a str, &'a str, &'a str, bool, bool, &'a str, Brand, &'a [(&'a str, i64)]);
     let list: [Page; 7] = [
         ("acme", "Acme", "Live status of Acme's website, API and integrations.", true, true, "Questions? support@acme.test", Brand::default(),
-            &[("Website & apps", 1), ("Website & apps", 4), ("Website & apps", 3), ("Website & apps", 5), ("API & delivery", 2), ("API & delivery", 10), ("API & delivery", 7)]),
+            &[("Website & apps", 1), ("Website & apps", 4), ("Website & apps", 3), ("Website & apps", 5), ("API & delivery", 2), ("API & delivery", 27), ("API & delivery", 10), ("API & delivery", 7)]),
         ("aurora", "Aurora Cloud", "Compute, storage and functions in every region.", true, true, "© Aurora Cloud", one("#6d4aff", put(AURORA)?), &[("", 17), ("", 18), ("", 19)]),
         ("lumen", "Lumen Pay", "", true, true, "Call us: +62 21 555 0100", one("#f97316", put(LUMEN)?), &[("Payments", 20), ("Payments", 21)]),
         ("harbor", "Harbor Lines", "Ferries, bookings and boarding.", true, false, "", harbor_brand, &[("Travel", 22), ("Travel", 23)]),
-        ("kopi", "Kopi Senja", "Is the kitchen open? Check before you order.", true, true, "Sampai jumpa!", kopi_brand, &[("Order", 24), ("Order", 25)]),
+        ("kopi", "Kopi Senja", "Dapur buka? Cek dulu sebelum memesan.", true, true, "Sampai jumpa!", kopi_brand, &[("Pemesanan", 24), ("Pemesanan", 25)]),
         ("internal", "Internal systems", "Only visible to signed-in members.", false, false, "", Brand::default(), &[("Data", 6), ("Data", 7), ("Network", 8), ("Network", 9), ("Jobs", 11), ("Jobs", 12)]),
         ("soon", "Coming soon", "A page with nothing on it yet.", true, true, "", Brand::default(), &[]),
     ];
     for (n, (slug, title, desc, public, subs, footer, brand, mons)) in list.into_iter().enumerate() {
         let id = n as i64 + 1;
         c.execute(
-            "INSERT INTO status_pages(id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,created_at) VALUES(?,?,?,?,?,1,?,?,?,?)",
-            params![id, slug, title, desc, public, subs, footer, serde_json::to_string(&brand)?, now - 80 * DAY_MS],
+            "INSERT INTO status_pages(id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,language,created_at) VALUES(?,?,?,?,?,1,?,?,?,?,?)",
+            params![id, slug, title, desc, public, subs, footer, serde_json::to_string(&brand)?, if slug == "kopi" { "id" } else { "" }, now - 80 * DAY_MS],
         )?;
         for (pos, (section, m)) in mons.iter().enumerate() {
             c.execute("INSERT INTO status_page_monitors(page_id,monitor_id,section,position) VALUES(?,?,?,?)", params![id, m, section, pos as i64])?;
@@ -479,6 +529,7 @@ fn pages(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
         (1, "email", "new.person@example.test", false, 0),
         (2, "email", "cto@startup.test", true, 12),
         (3, "webhook", "https://merchant.test/lumen", true, 9),
+        (5, "email", "pelanggan@kopi.test", true, 15),
     ] {
         c.execute(
             "INSERT INTO subscribers(page_id,kind,target,token,confirmed,created_at) VALUES(?,?,?,?,?,?)",

@@ -38,7 +38,8 @@ the moment something breaks, and keeps your users informed on a status page.
 ## How it works
 
 1. **Check.** Every monitor runs on its own schedule.
-2. **Confirm.** One failure can be bad luck, so nadi looks again before it calls it an outage.
+2. **Confirm.** One failure can be bad luck, so nadi looks again before it calls it an outage. A second nadi in
+   another place can confirm it too.
 3. **Tell.** Your channels get the alert, and nadi opens an incident for your team.
 4. **Inform.** The status page changes by itself. Add your own words when you're ready.
 5. **Recover.** When it works again, nadi says so, with how long it was down, and closes that incident.
@@ -49,6 +50,8 @@ the moment something breaks, and keeps your users informed on a status page.
 | --- | --- |
 | **Websites and APIs** | Any HTTP request with headers, body and sign-in |
 | **SSL certificates** | Of websites, redirects, mail servers and any other port. Warns before they expire |
+| **Domain names** | Warns before the registration expires |
+| **Values in JSON** | An API must say `"status": "ok"`, or a queue must stay below 500 |
 | **Text on a page** | A page must contain a text, or must not |
 | **Ports** | Databases, caches, mail servers and everything else that listens on TCP |
 | **Hosts** | Ping |

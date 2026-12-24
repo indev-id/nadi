@@ -54,7 +54,7 @@ pub async fn post(app: &AppState, url: &str, body: &Value) -> Result<(), Fail> {
     channels::check(app.outside.post(url).json(body).send().await).await
 }
 
-fn is_public(ip: IpAddr) -> bool {
+pub fn is_public(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v) => {
             let [a, b, c, _] = v.octets();

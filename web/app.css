@@ -167,6 +167,7 @@ input[type=checkbox]:checked::after { content: ''; width: 8px; height: 4px; bord
 .field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .field .lbl { font-weight: 400; font-size: 14px; }
 .field .hint { color: var(--text-3); font-size: 13px; }
+.lbl-opt { margin-left: 3px; color: var(--text-3); font-size: 13px; font-weight: 400; font-style: italic; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 16px; align-items: start; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 16px; align-items: start; }
 .stack { display: flex; flex-direction: column; gap: 18px; }
@@ -242,8 +243,8 @@ input[type=checkbox]:checked::after { content: ''; width: 8px; height: 4px; bord
 /* An outline of the page to come, fading out, with the instructions on top. */
 .blank { display: grid; margin: 0 calc(var(--gx) * -1); overflow: hidden; } .blank > * { grid-area: 1 / 1; min-width: 0; }
 .blank > .empty { position: relative; place-self: start center; margin-top: 84px; padding: 56px 88px; background: radial-gradient(closest-side, var(--bg) 58%, transparent); }
-.blank > .empty > :last-child { margin-bottom: 0; } .blank .ask { color: var(--text-3); font-size: 13.5px; } .blank > .empty .glyph { background: color-mix(in srgb, var(--c) 14%, var(--bg)); }
-.blank:has(.g-top) > .empty { margin-top: 150px; } .blank.slim > .empty { place-self: center; margin: 0; padding: 28px 64px; } .blank.slim > .empty p { margin-bottom: 14px; font-size: 14px; } .blank.slim > .empty > p:last-child { margin-bottom: 0; } .blank.slim > .empty .glyph { margin-bottom: 12px; }
+.blank > .empty > :last-child { margin-bottom: 0; } .blank .acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; } .blank .acts > * { margin: 0; } .blank .ask { color: var(--text-3); font-size: 13.5px; } .blank > .empty .glyph { background: color-mix(in srgb, var(--c) 14%, var(--bg)); }
+.blank:has(.g-top) > .empty { margin-top: 150px; } .blank.slim > .empty { place-self: center; margin: 0; padding: 28px 64px; } .blank.slim > .empty > p { margin-bottom: 14px; font-size: 14px; } .blank.slim > .empty > p:last-child { margin-bottom: 0; } .blank.slim > .empty .glyph { margin-bottom: 12px; }
 .ghost { --g: color-mix(in srgb, var(--text) 8%, transparent); pointer-events: none; user-select: none; -webkit-mask-image: linear-gradient(#000 30%, transparent 96%); mask-image: linear-gradient(#000 30%, transparent 96%); }
 .blank .ghost > * { margin: 0; } .ghost .g { display: block; flex: none; max-width: 100%; border-radius: 5px; background: var(--g); } .ghost .g.dot { width: 8px; height: 8px; border-radius: 50%; } .ghost .pulse i { background: var(--g); } .ghost svg { display: block; fill: var(--g); }
 .ghost .g.pic { width: 34px; height: 34px; border-radius: 9px; } .ghost .g.pic.lg { width: 44px; height: 44px; border-radius: 12px; }
@@ -455,8 +456,8 @@ input.code { border-radius: var(--r); background: var(--surface); color: var(--t
 /* ---------- channels ---------- */
 .kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin: 0 calc(var(--gx) * -1); border-block: 1px solid var(--border); overflow: hidden; }
 .kinds + .sec-h { margin-top: 0; border-top: 0; padding-top: 32px; }
-.kind { display: flex; align-items: center; gap: 12px; padding: 14px 20px 14px var(--gx); border: 0; box-shadow: 1px 1px 0 var(--border); background: none; cursor: pointer; text-align: left; color: var(--text); }
-.kind > .i { margin-left: auto; color: var(--text-3); } .kind:hover { background: var(--surface-2); } .kind:hover > .i { color: var(--text); }
+.kind { display: flex; align-items: flex-start; gap: 12px; padding: 14px 20px 14px var(--gx); border: 0; box-shadow: 1px 1px 0 var(--border); background: none; cursor: pointer; text-align: left; color: var(--text); }
+.kind > .i { flex: none; margin: 8px 0 0 auto; color: var(--text-3); } td .row:has(> .klogo) { align-items: flex-start; } .kind:hover { background: var(--surface-2); } .kind:hover > .i { color: var(--text); }
 .kind b { display: block; font-size: 14.5px; font-weight: 400; } .kind small { color: var(--text-3); font-size: 13px; }
 .klogo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: #fff; color: #3f3f46; box-shadow: inset 0 0 0 1px rgba(0,0,0,.1); } .klogo img { width: 21px; height: 21px; object-fit: contain; display: block; } .klogo .i { width: 19px; height: 19px; }
 
@@ -586,3 +587,6 @@ dialog.modal[open] { animation: pop .16s var(--ease); }
   .credit { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+/* how the last call to a guard of nadi itself went */
+.lastcall { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--text-2); font-size: 13.5px; } .lastcall.ok .i { color: var(--up); } .lastcall.bad .i { color: var(--down); }

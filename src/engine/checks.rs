@@ -1,5 +1,7 @@
-//! Probe implementations: HTTP(S) + keyword, SSL certificates, TCP, ICMP ping, DNS.
+//! Probe implementations: HTTP(S) + keyword and JSON value, domain names, SSL certificates, TCP, ICMP ping, DNS.
 
+use super::domain::{self, Problem, Registration};
+use super::json_value;
 use super::tls::{self, Cert, Watcher};
 use crate::models::Monitor;
 use crate::util::fmt_date;
@@ -20,14 +22,17 @@ pub struct CheckResult {
     pub message: String,
     /// Every certificate on the way, so also those of redirects.
     pub certs: Vec<Cert>,
+    pub domain: Option<Registration>,
+    /// It says nothing about the monitor itself, so it never counts towards an outage.
+    pub unsure: bool,
 }
 
 impl CheckResult {
     pub fn up(latency: Duration, message: impl Into<String>) -> Self {
-        CheckResult { ok: true, latency_ms: Some(latency.as_millis() as i64), message: message.into(), certs: vec![] }
+        CheckResult { ok: true, latency_ms: Some(latency.as_millis() as i64), ..Self::down(message) }
     }
     pub fn down(message: impl Into<String>) -> Self {
-        CheckResult { ok: false, latency_ms: None, message: message.into(), certs: vec![] }
+        CheckResult { ok: false, latency_ms: None, message: message.into(), certs: vec![], domain: None, unsure: false }
     }
     fn with_latency(mut self, latency: Duration) -> Self {
         self.latency_ms = Some(latency.as_millis() as i64);
@@ -44,7 +49,7 @@ pub struct Checker {
 impl Checker {
     pub fn new(m: &Monitor) -> Self {
         let timeout = Duration::from_secs(m.timeout_s.max(1) as u64);
-        let tls = matches!(m.kind.as_str(), "http" | "keyword" | "tls").then(|| tls::config(m.cfg_bool("ignore_tls", false))).flatten();
+        let tls = matches!(m.kind.as_str(), "http" | "keyword" | "json" | "tls").then(|| tls::config(m.cfg_bool("ignore_tls", false))).flatten();
         let http = tls.as_ref().filter(|_| m.kind != "tls").and_then(|(config, _)| {
             let mut config = config.clone();
             config.alpn_protocols = vec!["h2".into(), "http/1.1".into()];
@@ -80,7 +85,8 @@ impl Checker {
         }
         let timeout = Duration::from_secs(m.timeout_s.max(1) as u64);
         let mut res = match m.kind.as_str() {
-            "http" | "keyword" => self.check_http(m).await,
+            "http" | "keyword" | "json" => self.check_http(m).await,
+            "domain" => check_domain(&m.target, timeout).await,
             "tls" => self.check_tls(m, timeout).await,
             "tcp" => check_tcp(&m.target, timeout).await,
             "ping" => check_ping(&m.target, timeout).await,
@@ -146,7 +152,7 @@ impl Checker {
             let keyword = m.cfg_str("keyword").unwrap_or("");
             let invert = m.cfg_bool("keyword_invert", false);
             let ci = m.cfg_bool("keyword_case_insensitive", false);
-            match read_up_to(&mut resp, KEYWORD_BYTES).await {
+            match read_up_to(&mut resp, BODY_BYTES).await {
                 Ok(body) => {
                     let body = String::from_utf8_lossy(&body);
                     latency = started.elapsed();
@@ -159,6 +165,21 @@ impl Checker {
                     }
                 }
                 Err(e) => CheckResult::down(format!("Failed reading body: {}", root_cause(&e))),
+            }
+        } else if m.kind == "json" {
+            let body = match read_up_to(&mut resp, BODY_BYTES).await {
+                Ok(body) => body,
+                Err(e) => return CheckResult::down(format!("Failed reading body: {}", root_cause(&e))),
+            };
+            latency = started.elapsed();
+            let cfg = |k| m.cfg_str(k).unwrap_or("");
+            let judged = match serde_json::from_slice(&body) {
+                Ok(v) => json_value::judge(&v, cfg("json_path"), cfg("json_rule"), cfg("json_value")),
+                Err(_) => Err("The answer is not JSON".to_string()),
+            };
+            match judged {
+                Ok(message) => CheckResult::up(latency, message),
+                Err(message) => CheckResult::down(message).with_latency(latency),
             }
         } else {
             CheckResult::up(latency, format!("HTTP {code}"))
@@ -199,8 +220,8 @@ impl Checker {
     }
 }
 
-/// How much of a page is searched for the keyword.
-const KEYWORD_BYTES: usize = 4 << 20;
+/// How much of an answer is read.
+const BODY_BYTES: usize = 4 << 20;
 
 /// Reads at most `max` bytes, so an endless answer can't use up the memory.
 pub async fn read_up_to(r: &mut reqwest::Response, max: usize) -> Result<Vec<u8>, reqwest::Error> {
@@ -221,6 +242,20 @@ fn answers_match(answers: &[String], expected: &str) -> bool {
     let want = clean(expected);
     let part = want.parse::<IpAddr>().is_err();
     answers.iter().map(|a| clean(a)).any(|a| a == want || (part && a.contains(&want)))
+}
+
+async fn check_domain(name: &str, timeout: Duration) -> CheckResult {
+    // Two or three questions one after another, to servers that take their time.
+    let found = domain::look_up(name, timeout.max(Duration::from_secs(20))).await;
+    let up = |message: String| CheckResult { latency_ms: None, ..CheckResult::up(Duration::ZERO, message) };
+    match found {
+        Ok(r) if r.expires_at <= crate::util::now_ms() => CheckResult { domain: Some(r.clone()), ..CheckResult::down(format!("The domain name expired on {}", fmt_date(r.expires_at))) },
+        Ok(r) => CheckResult { domain: Some(r.clone()), ..up(format!("Registered until {}", fmt_date(r.expires_at))) },
+        Err(Problem::NoDate) => up(format!("Registered. The registry of .{} doesn't publish until when", domain::ending(name))),
+        Err(Problem::Free) if name.matches('.').count() > 1 => CheckResult::down(format!("{name} is not registered. If it is part of another domain name, enter that one")),
+        Err(Problem::Free) => CheckResult::down(format!("{name} is not registered")),
+        Err(Problem::Unreachable(why)) => CheckResult { unsure: true, ..CheckResult::down(format!("The registry of .{} could not be asked: {why}", domain::ending(name))) },
+    }
 }
 
 async fn check_tcp(target: &str, timeout: Duration) -> CheckResult {
@@ -275,6 +310,15 @@ pub fn status_matches(spec: &str, code: u16) -> bool {
                 part.parse::<u16>().map(|c| c == code).unwrap_or(false)
             }
         }
+    })
+}
+
+/// Whether every part of a list like "200-299, 301, 4xx" means something.
+pub fn valid_status_spec(spec: &str) -> bool {
+    let code = |s: &str| s.trim().parse::<u16>().is_ok_and(|c| (100..=599).contains(&c));
+    spec.split(',').map(str::trim).filter(|s| !s.is_empty()).all(|part| {
+        let class = part.strip_suffix("xx").or_else(|| part.strip_suffix("XX"));
+        class.is_some_and(|c| matches!(c, "1" | "2" | "3" | "4" | "5")) || code(part) || part.split_once('-').is_some_and(|(a, b)| code(a) && code(b))
     })
 }
 

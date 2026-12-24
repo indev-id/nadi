@@ -18,6 +18,7 @@ Visitors see the names of the monitors, never their addresses or errors.
 | Show incidents | On | The public ones |
 | Let visitors subscribe | On | By email or webhook |
 | Logo and color | Yours | From **Settings → Branding**, or its own |
+| Language | Same as the others | English or Bahasa Indonesia, for the page and the emails to its subscribers. Set it for all pages under **Settings → General**. Your own text is not translated, and the JSON stays in English |
 | Footer | | A line of your own |
 
 To put it on its own address, such as `status.example.com`, see

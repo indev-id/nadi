@@ -36,9 +36,10 @@ Under **Settings**. Only an Admin can change them, except for your own tokens.
 
 | Page | What is there |
 | --- | --- |
-| General | Name, both addresses, automatic incidents, how long to keep single results (7 to 365 days, 30 at first), the check for updates |
+| General | Name, both addresses, automatic incidents, how long to keep single results (7 to 365 days, 30 at first), the language of status pages, the check for updates |
 | Branding | Logo and color |
 | Email | The mail server, with a test |
+| Reliability | [Who notices when nadi stops](#when-nadi-itself-stops), and [a second location](#a-second-location) |
 | Team | People, invites and teams |
 | API and MCP | Tokens. Everyone has their own |
 | System | Version and state |
@@ -51,6 +52,37 @@ Under **Settings**. Only an Admin can change them, except for your own tokens.
   icon for the browser. Use PNG, JPG or GIF if you want it in emails: SVG and WebP are left out there.
 - It's used for the dashboard, the sign-in page, status pages and emails. Every status page can have its own.
 - A small "© nadi" stays in the footer.
+
+### When nadi itself stops
+
+nadi can't report that its own server went down. Instead, it calls an address every minute, and whoever is behind that
+address raises the alarm when the calls stop. Use either of these:
+
+- **A hosted service**, such as [Healthchecks.io](https://healthchecks.io). Create a check with a period of 1 minute
+  and copy its address.
+- **A nadi on another server.** Create a [Heartbeat](monitors.md#heartbeat) monitor there and copy its address.
+
+Enter it under **Settings → Reliability** and press **Test**. nadi only calls while its database works too. The page
+shows when the last call was, and what went wrong.
+
+### A second location
+
+A network problem at your own server can look like an outage of everything you watch. With a nadi in another place, the
+first one asks before it alerts:
+
+| From here | From there | What happens |
+| --- | --- | --- |
+| Fails | Fails | You get the alert at once, and it says that both see the problem |
+| Fails | Works | The monitor is degraded. You get the alert when this lasts 10 minutes |
+| Fails | No answer | You get the alert as if there were no second location |
+
+1. Install nadi on a server somewhere else. It must be reachable from the first one, best with `https`.
+2. There, open **Settings → Reliability** and press **Create key**.
+3. On the first nadi, enter the address, a name such as "Singapore", and the key.
+
+Only addresses on the public internet are checked from there. `192.168.1.10` would be a different machine. Heartbeats and
+domain names don't need it. You can turn it off for each monitor, for example when its password shouldn't leave this
+server: [what is sent](security.md#what-leaves-your-server).
 
 ### Updates
 

@@ -21,7 +21,7 @@ pub async fn list(State(app): State<AppState>, _u: CurrentUser) -> ApiResult<Jso
                 .query_map([], |r| {
                     let p = StatusPage::from_row(r)?;
                     let url = format!("{public}/status/{}", p.slug);
-                    Ok(json!({ "page": p, "monitor_count": r.get::<_, i64>(10)?, "subscriber_count": r.get::<_, i64>(11)?, "url": url }))
+                    Ok(json!({ "page": p, "monitor_count": r.get::<_, i64>(11)?, "subscriber_count": r.get::<_, i64>(12)?, "url": url }))
                 })?
                 .collect::<Result<_, _>>()?;
             Ok(v)
@@ -48,6 +48,9 @@ pub struct PageInput {
     /// Left out = keep what the page already has.
     #[serde(default)]
     pub brand: Option<crate::brand::Brand>,
+    /// "en", "id" or empty for the language of the site. Left out = keep it.
+    #[serde(default)]
+    pub language: Option<String>,
     #[serde(default)]
     pub monitors: Vec<PageMonitor>,
 }
@@ -71,6 +74,9 @@ impl PageInput {
         self.slug = slugify(base);
         if self.slug.is_empty() {
             return Err(AppError::bad("Slug can only contain letters, numbers and dashes"));
+        }
+        if self.language.as_deref().is_some_and(|l| !l.is_empty() && crate::lang::Lang::parse(l).is_none()) {
+            return Err(AppError::bad("Status pages speak English (en) or Indonesian (id)"));
         }
         Ok(())
     }
@@ -97,8 +103,8 @@ pub async fn create(State(app): State<AppState>, u: CurrentUser, Json(mut i): Js
             let brand = brand_json(c, &mut i.brand)?.unwrap_or_else(|| "{}".into());
             let tx = c.transaction()?;
             tx.execute(
-                "INSERT INTO status_pages(slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                rusqlite::params![i.slug, i.title, i.description, i.is_public, i.show_incidents, i.allow_subscribe, i.footer, brand, now],
+                "INSERT INTO status_pages(slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,language,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                rusqlite::params![i.slug, i.title, i.description, i.is_public, i.show_incidents, i.allow_subscribe, i.footer, brand, i.language.unwrap_or_default(), now],
             )
             .map_err(|e| match AppError::from(e) {
                 AppError::Conflict(_) => AppError::Conflict("That slug is already used by another page".into()),
@@ -132,8 +138,8 @@ pub async fn update(State(app): State<AppState>, u: CurrentUser, Path(id): Path<
             let tx = c.transaction()?;
             let n = tx
                 .execute(
-                    "UPDATE status_pages SET slug=?,title=?,description=?,is_public=?,show_incidents=?,allow_subscribe=?,footer=?,brand=COALESCE(?,brand) WHERE id=?",
-                    rusqlite::params![i.slug, i.title, i.description, i.is_public, i.show_incidents, i.allow_subscribe, i.footer, brand, id],
+                    "UPDATE status_pages SET slug=?,title=?,description=?,is_public=?,show_incidents=?,allow_subscribe=?,footer=?,brand=COALESCE(?,brand),language=COALESCE(?,language) WHERE id=?",
+                    rusqlite::params![i.slug, i.title, i.description, i.is_public, i.show_incidents, i.allow_subscribe, i.footer, brand, i.language, id],
                 )
                 .map_err(|e| match AppError::from(e) {
                     AppError::Conflict(_) => AppError::Conflict("That slug is already used by another page".into()),

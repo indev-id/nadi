@@ -8,7 +8,11 @@ src/
   app.rs           shared state and settings
   limits.rs        attempt limits for sign-in and subscribe
   db.rs            SQLite pool + migrations (PRAGMA user_version)
-  engine/          scheduler (one task per monitor), checks, batched writer; state.rs decides what each result means
+  engine/          scheduler (one task per monitor), checks, batched writer; state.rs decides what each result means;
+                   domain.rs asks registries (RDAP, then WHOIS), json_value.rs reads a value in JSON
+  alive.rs         the call every minute that shows that nadi itself still runs
+  elsewhere.rs     the second location: asking another nadi, and answering one
+  lang.rs          English and Indonesian texts of status pages and their emails. A test finds missing translations
   notify/          alert queues with retries, 14 channel types, SMTP; outside.rs guards requests to strangers' addresses
   api/             admin REST API (/api/*)
   public.rs        public routes: status pages, JSON, subscribe, share, badges, push
@@ -68,6 +72,7 @@ To try split listeners locally:
 cargo test                                      # rules and storage
 cargo build && python3 tests/live.py            # a real server: secrets, pages, restarts, abuse (1 min)
 python3 tests/alerts.py                        # reminders, own messages, nothing lost in a crash (1 min)
+python3 tests/reliability.py                   # second location, domains, JSON values, subscribers (1 min)
 python3 tests/certificates.py                  # SSL certificates, redirects, mail servers (needs openssl)
 cargo clippy --all-targets -- -D warnings
 for f in web/*.js; do cp "$f" "/tmp/$(basename "$f" .js).mjs"; node --check "/tmp/$(basename "$f" .js).mjs"; done

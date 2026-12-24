@@ -3,7 +3,8 @@
 use super::{Alert, Fail};
 use crate::brand::{Brand, Palette};
 use crate::app::Settings;
-use crate::util::{esc, fmt_time};
+use crate::lang::Lang;
+use crate::util::esc;
 use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
@@ -94,7 +95,7 @@ async fn send_one(transport: &Transport, from: &Mailbox, rcpt: &str, mail: &Mail
     transport.send(msg).await.map(|_| ()).map_err(|e| Fail { permanent: e.is_permanent(), ..Fail::new(e.to_string()) })
 }
 
-pub fn render(a: &Alert, name: &str, brand: &Brand, public_url: &str, unsubscribe: Option<&str>) -> String {
+pub fn render(a: &Alert, name: &str, brand: &Brand, public_url: &str, unsubscribe: Option<&str>, lang: Lang) -> String {
     let (fill, fg) = Palette::new(&brand.accent, false).map(|p| (p.fill, p.fg)).unwrap_or(("#0A0A0B".into(), "#ffffff".into()));
     // Mail clients don't render SVG or WebP, so those brands fall back to the name.
     let logo = brand
@@ -109,10 +110,10 @@ pub fn render(a: &Alert, name: &str, brand: &Brand, public_url: &str, unsubscrib
     let button = a
         .url
         .as_ref()
-        .map(|u| format!(r#"<a href="{}" style="display:inline-block;background:{fill};color:{fg};text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:600;font-size:14px">View details</a>"#, esc(u)))
+        .map(|u| format!(r#"<a href="{}" style="display:inline-block;background:{fill};color:{fg};text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:600;font-size:14px">{}</a>"#, esc(u), lang.t("View details")))
         .unwrap_or_default();
     let unsub = unsubscribe
-        .map(|u| format!(r#"<p style="margin:16px 0 0;font-size:12px;color:#8A8A8F">You're receiving this because you subscribed to updates. <a href="{}" style="color:#8A8A8F">Unsubscribe</a></p>"#, esc(u)))
+        .map(|u| format!(r#"<p style="margin:16px 0 0;font-size:12px;color:#8A8A8F">{} <a href="{}" style="color:#8A8A8F">{}</a></p>"#, lang.t("You're receiving this because you subscribed to updates."), esc(u), lang.t("Unsubscribe")))
         .unwrap_or_default();
     format!(
         r#"<!doctype html><html><body style="margin:0;background:#F4F4F5;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0A0A0B">
@@ -128,11 +129,12 @@ pub fn render(a: &Alert, name: &str, brand: &Brand, public_url: &str, unsubscrib
     </div>
   </div>
   {unsub}
-  <p style="margin:16px 0 0;font-size:12px;color:#8A8A8F">Sent by nadi, open-source uptime monitoring</p>
+  <p style="margin:16px 0 0;font-size:12px;color:#8A8A8F">{sent}</p>
 </div></body></html>"#,
         color = a.color(),
         title = esc(&a.title),
         message = esc(&a.message).replace('\n', "<br>"),
-        time = fmt_time(a.timestamp),
+        time = lang.time(a.timestamp),
+        sent = lang.t("Sent by nadi, open-source uptime monitoring"),
     )
 }

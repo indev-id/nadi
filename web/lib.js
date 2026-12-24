@@ -432,6 +432,8 @@ document.addEventListener('reset', (e) => $$('.pw', e.target).forEach((box) => {
   if ($('input', box).type === 'text') $('[data-eye]', box).click();
   box.classList.remove('made'); $('[data-cpw]', box)?.remove(); document.activeElement.blur();
 }));
+/** A label or section title of something that may stay empty. */
+export const opt = (label) => html`${label} <em class="lbl-opt">optional</em>`;
 /** Label + control. Composite controls get a plain wrapper, since a <label> would forward clicks into them. */
 export const field = (label, control, hint = '') => {
   const tag = raw(/<select|data-ced|data-editor|data-emails|class="(seg|checklist|combo)|data-filter|data-cp/.test(String(control)) ? 'div' : 'label');
