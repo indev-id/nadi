@@ -88,10 +88,16 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    env:
-      # Without this secret the image goes to the GitHub registry only.
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
+      # The README installs from Docker Hub, so a release without it is not finished.
+      - name: Check the Docker Hub sign-in
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Add the repository secret DOCKERHUB_TOKEN, then run this job again."
+            exit 1
+          fi
+        env:
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -100,17 +106,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - if: env.DOCKERHUB_TOKEN != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ env.DOCKERHUB_TOKEN }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: |
             ghcr.io/${{ github.repository }}
-            name=indevid/nadi,enable=${{ env.DOCKERHUB_TOKEN != '' }}
+            indevid/nadi
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -127,3 +132,12 @@ jobs:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+      # Start the published image the way everyone does.
+      - name: Try the image from Docker Hub
+        run: |
+          image="indevid/nadi:${GITHUB_REF_NAME#v}"
+          for arch in arm64 amd64; do
+            test "$(docker run --rm --pull always --platform "linux/$arch" "$image" --version)" = "nadi ${GITHUB_REF_NAME#v}"
+          done
+          docker run -d --name nadi -p 3001:3001 -v nadi:/data "$image"
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:3001/healthz

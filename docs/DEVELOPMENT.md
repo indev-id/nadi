@@ -78,6 +78,21 @@ cargo clippy --all-targets -- -D warnings
 for f in web/*.js; do cp "$f" "/tmp/$(basename "$f" .js).mjs"; node --check "/tmp/$(basename "$f" .js).mjs"; done
 ```
 
+## Releasing
+
+GitHub Actions builds, tests and publishes everything. Nothing is built or pushed from your own computer.
+
+1. In a pull request, set the new version in `Cargo.toml` and `Cargo.lock`, and rename "Unreleased" in `CHANGELOG.md` to that version. The release notes come from there.
+2. After the merge, an admin tags `main`:
+
+   ```sh
+   git tag v1.2.3 && git push origin v1.2.3
+   ```
+
+The `release` workflow then builds the four downloads, publishes the release, and installs it on Linux and macOS. It also pushes the Docker image to Docker Hub and the GitHub registry, and starts it once. Docker Hub needs the repository secret `DOCKERHUB_TOKEN` and the variable `DOCKERHUB_USERNAME`.
+
+If GitHub has no free Mac, a job is cancelled before it starts. Choose **Re-run failed jobs** on that run.
+
 ## Brand assets
 
 The logo is the word "nadi". `brand/generate.mjs` draws it from one heavy stroke of even width, without a font: `a` is the bowl letter mirrored and `d` is the same letter turned upside down, each with a thin cut where the bowl returns to the stem. The browser icon is the first letter. The script writes the SVGs in `brand/` and `web/`, `web/brand.js` and `src/logo.svg`.
