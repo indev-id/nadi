@@ -24,7 +24,8 @@ web/               dashboard UI: vanilla ES modules, embedded at compile time
   app.js           screens and routes
   lib.js           templating, API calls, charts, icons, form fields
   ui.js            menus, dropdowns, group picker, code editor and code blocks
-  app.css          dashboard styles; public.css is for status pages
+  app.css          dashboard styles
+  public.css, public.js   status pages: styles, and the theme switch, day cards and local times
 brand/             logo generator and brand assets
 assets/            pictures for the README and docs
 docs/              what you're reading

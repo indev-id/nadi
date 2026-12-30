@@ -55,7 +55,22 @@ impl Lang {
         }
     }
 
+    /// "In 2 days": rounded, for something that is still to come.
+    pub fn until(self, ms: i64) -> String {
+        let n = |unit: i64| (ms + unit / 2) / unit;
+        let (days, hours) = (n(86_400_000), n(3_600_000));
+        match () {
+            _ if hours >= 36 => self.f("In {} days", &[&days.to_string()]),
+            _ if hours >= 24 => self.t("In 1 day").into(),
+            _ if hours > 1 => self.f("In {} hours", &[&hours.to_string()]),
+            _ if ms >= 45 * 60_000 => self.t("In 1 hour").into(),
+            _ => self.f("In {} minutes", &[&n(60_000).max(2).to_string()]),
+        }
+    }
+
     pub fn percent(self, v: f64) -> String {
+        // Only a perfect record is 100.
+        let v = if v < 100.0 { v.min(99.99) } else { v };
         let s = format!("{v:.2}%");
         if self == Lang::Id { s.replace('.', ",") } else { s }
     }
@@ -64,6 +79,15 @@ impl Lang {
         match (self, chrono::DateTime::from_timestamp_millis(ts)) {
             (Lang::Id, Some(d)) => format!("{} {} {}", d.day(), MONTHS_ID[d.month0() as usize], d.year()),
             _ => fmt_date(ts),
+        }
+    }
+
+    /// "December 2026"
+    pub fn month(self, ts: i64) -> String {
+        match (self, chrono::DateTime::from_timestamp_millis(ts)) {
+            (Lang::Id, Some(d)) => format!("{} {}", FULL_MONTHS_ID[d.month0() as usize], d.year()),
+            (_, Some(d)) => d.format("%B %Y").to_string(),
+            _ => String::new(),
         }
     }
 
@@ -91,6 +115,7 @@ impl Lang {
 }
 
 const MONTHS_ID: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const FULL_MONTHS_ID: [&str; 12] = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 
 /// What nadi itself writes in an alert for subscribers, in their language. Text that people wrote stays as it is.
 pub fn translate(a: &Alert, lang: Lang) -> Alert {
@@ -166,8 +191,20 @@ const ID: &[(&str, &str)] = &[
     ("Opened {}, resolved {} after {}", "Dibuka {}, selesai {} setelah {}"),
     ("Affected:", "Terdampak:"),
     ("Updates", "Perkembangan"),
-    ("← All systems", "← Semua sistem"),
-    ("Past incidents", "Insiden sebelumnya"),
+    ("← Incident history", "← Riwayat insiden"),
+    ("Incident history", "Riwayat insiden"),
+    ("Problems we had, and what was done about them.", "Masalah yang pernah terjadi, dan apa yang sudah dilakukan."),
+    ("There were none in {}.", "Tidak ada insiden pada {}."),
+    ("Months", "Bulan"),
+    ("Go to {}", "Lihat {}"),
+    ("Incidents and outages of {}: what happened, which services were affected and how long it took.", "Insiden dan gangguan {}: apa yang terjadi, layanan mana yang terdampak, dan berapa lama."),
+    ("No incidents", "Tidak ada insiden"),
+    // Maintenance
+    ("Completed", "Selesai"),
+    ("Work that is running, planned or done.", "Pekerjaan yang sedang berjalan, direncanakan, atau selesai."),
+    ("Nothing was done or is planned in {}.", "Tidak ada yang dikerjakan atau direncanakan pada {}."),
+    ("{} planned after this month", "{} direncanakan setelah bulan ini"),
+    ("No maintenance", "Tidak ada pemeliharaan"),
     ("Shared incident", "Insiden yang dibagikan"),
     ("We're investigating this issue.", "Kami sedang menyelidiki masalah ini."),
     ("The issue has been identified and a fix is being worked on.", "Penyebab masalah sudah ditemukan dan perbaikannya sedang dikerjakan."),
@@ -176,14 +213,38 @@ const ID: &[(&str, &str)] = &[
     // The page around it
     ("{} status", "Status {}"),
     ("{} · Status", "{} · Status"),
+    ("Status", "Status"),
+    ("Pages", "Halaman"),
+    ("Switch between light and dark", "Ganti antara terang dan gelap"),
+    ("Visitors can use this on the public page.", "Pengunjung bisa memakai ini di halaman publik."),
     ("Private page. Only signed-in members can see it.", "Halaman pribadi. Hanya anggota yang sudah masuk yang bisa melihatnya."),
-    ("Subscribe to updates", "Berlangganan info"),
     ("Updated {}", "Diperbarui {}"),
-    ("{} to {}", "{} sampai {}"),
     ("Planned maintenance", "Pemeliharaan terjadwal"),
     ("{} days ago", "{} hari lalu"),
     ("Today", "Hari ini"),
     ("{} uptime", "{} aktif"),
+    ("Short outage", "Gangguan singkat"),
+    ("Happening now", "Sedang terjadi"),
+    ("Started {} ago", "Dimulai {} lalu"),
+    ("{} left", "{} lagi"),
+    ("{} left of {}", "{} lagi dari {}"),
+    ("to", "sampai"),
+    ("In {} days", "{} hari lagi"),
+    ("In 1 day", "1 hari lagi"),
+    ("In {} hours", "{} jam lagi"),
+    ("In 1 hour", "1 jam lagi"),
+    ("In {} minutes", "{} menit lagi"),
+    ("Down for {}", "Terganggu selama {}"),
+    ("{} of {} down", "{} dari {} terganggu"),
+    ("{} of {} degraded", "{} dari {} menurun"),
+    ("{} of {} in maintenance", "{} dari {} dalam pemeliharaan"),
+    ("{} of {} operational", "{} dari {} normal"),
+    ("All {} operational", "Semua {} normal"),
+    // For search engines
+    ("{} · Uptime, incidents and maintenance", "{} · Uptime, insiden, dan pemeliharaan"),
+    ("See whether {} is working right now, with 90-day uptime, incident history and planned maintenance.", "Lihat apakah {} sedang berfungsi, lengkap dengan uptime 90 hari, riwayat insiden, dan pemeliharaan terjadwal."),
+    ("Includes 90-day uptime, incident history and planned maintenance.", "Lengkap dengan uptime 90 hari, riwayat insiden, dan pemeliharaan terjadwal."),
+    ("Planned, running and completed maintenance of {}, with dates and affected services.", "Pemeliharaan {} yang direncanakan, sedang berjalan, dan sudah selesai, dengan tanggal dan layanan yang terdampak."),
     ("No services here yet", "Belum ada layanan di sini"),
     ("Their status and 90-day history show up here once they are added.", "Status dan riwayat 90 harinya muncul di sini setelah ditambahkan."),
     ("Page not found", "Halaman tidak ditemukan"),
@@ -288,7 +349,13 @@ mod tests {
     fn numbers_and_dates() {
         let ts = 1_798_122_600_000; // 2026-12-24 14:30 UTC
         assert_eq!((Lang::Id.time(ts).as_str(), Lang::Id.date(ts).as_str()), ("24 Des 2026, 14.30 UTC", "24 Des 2026"));
+        assert_eq!((Lang::Id.month(ts), Lang::En.month(ts)), ("Desember 2026".into(), "December 2026".into()));
         assert_eq!(Lang::Id.duration(3 * 3_600_000 + 4 * 60_000), "3 jam 4 menit");
+        assert_eq!((Lang::Id.percent(99.998), Lang::En.percent(100.0)), ("99,99%".into(), "100.00%".into()));
+        let h = 3_600_000;
+        assert_eq!([48 * h - 1, 36 * h, 25 * h, 5 * h, 70 * 60_000, 10 * 60_000, 2 * 60_000].map(|ms| Lang::En.until(ms)), ["In 2 days", "In 2 days", "In 1 day", "In 5 hours", "In 1 hour", "In 10 minutes", "In 2 minutes"].map(String::from));
+        assert_eq!(Lang::Id.until(48 * h), "2 hari lagi");
+        assert_eq!((Lang::Id.duration(2 * 3_600_000), Lang::En.duration(48 * 3_600_000)), ("2 jam".into(), "2d".into()));
         assert_eq!((Lang::Id.percent(99.95), Lang::En.percent(99.95)), ("99,95%".into(), "99.95%".into()));
         assert_eq!(Lang::of("", "id"), Lang::Id);
         assert_eq!(Lang::of("en", "id"), Lang::En);

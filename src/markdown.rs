@@ -25,8 +25,28 @@ pub fn render(md: &str) -> String {
     out
 }
 
+/// Only the words, on one line, for a summary.
+pub fn plain(md: &str) -> String {
+    let mut out = String::with_capacity(md.len());
+    for ev in Parser::new_ext(md, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH) {
+        match ev {
+            Event::Text(t) | Event::Code(t) => out.push_str(&t),
+            Event::SoftBreak | Event::HardBreak | Event::End(_) => out.push(' '),
+            _ => {}
+        }
+    }
+    // The end of bold text or a link adds a space that doesn't belong before a full stop.
+    let text = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    [" .", " ,", " !", " ?", " :", " ;"].iter().fold(text, |t, p| t.replace(p, &p[1..]))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_text_has_no_markup() {
+        assert_eq!(super::plain("**Card payments** fail.\n\n- See [the docs](https://x.y), or `retry`.\n- Wait"), "Card payments fail. See the docs, or retry. Wait");
+    }
+
     #[test]
     fn escapes_html_and_bad_links() {
         let out = super::render("<script>alert(1)</script>\n\nhi <img src=x onerror=alert(1)> [x](javascript:alert(1)) **ok**");

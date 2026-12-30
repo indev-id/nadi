@@ -29,6 +29,8 @@ pub struct Brand {
     pub logo: String,
     pub logo_dark: String,
     pub icon: String,
+    /// Shown when someone shares a link to a status page. A photo format, because chat apps and social networks don't show SVG.
+    pub share: String,
     /// The logo already contains the name, so don't print the title next to it.
     pub logo_only: bool,
 }
@@ -51,6 +53,9 @@ impl Brand {
             if self.icon.is_empty() {
                 self.icon = site.icon.clone();
             }
+            if self.share.is_empty() {
+                self.share = site.share.clone();
+            }
         }
         self
     }
@@ -63,7 +68,10 @@ impl Brand {
             let rgb = parse_hex(&self.accent).ok_or_else(|| AppError::bad("Colors must look like #1A73E8"))?;
             to_hex(rgb)
         };
-        for id in [&self.logo, &self.logo_dark, &self.icon] {
+        if self.share.ends_with(".svg") {
+            return Err(AppError::bad("Use a PNG or JPG for the link preview. Other apps don't show SVG there"));
+        }
+        for id in [&self.logo, &self.logo_dark, &self.icon, &self.share] {
             if !id.is_empty() && c.query_row("SELECT 1 FROM brand_assets WHERE id=?", [id], |_| Ok(())).is_err() {
                 return Err(AppError::bad("That image is no longer available, please upload it again"));
             }
@@ -94,6 +102,14 @@ impl Brand {
         }
     }
 
+    /// The picture for link previews, and whether it was made for that (and is wide) or is just the logo.
+    pub fn share_image(&self) -> Option<(String, bool)> {
+        if !self.share.is_empty() {
+            return Some((format!("/brand/{}", self.share), true));
+        }
+        [&self.icon, &self.logo, &self.logo_dark].into_iter().find(|id| !id.is_empty() && !id.ends_with(".svg")).map(|id| (format!("/brand/{id}"), false))
+    }
+
     /// CSS custom properties for one theme, or nothing when the default black/white look applies.
     fn vars(&self, dark: bool) -> String {
         match Palette::new(&self.accent, dark) {
@@ -102,12 +118,13 @@ impl Brand {
         }
     }
 
-    /// `<style>` for server-rendered pages, which follow the visitor's system theme.
+    /// `<style>` for server-rendered pages, which follow the visitor's system theme until they pick one.
     pub fn public_style(&self) -> String {
         if self.vars(false).is_empty() {
             return String::new();
         }
-        format!("<style>:root{{{}}}@media(prefers-color-scheme:dark){{:root{{{}}}}}</style>", self.vars(false), self.vars(true))
+        let (light, dark) = (self.vars(false), self.vars(true));
+        format!("<style>:root{{{light}}}@media(prefers-color-scheme:dark){{:root:not([data-theme=light]){{{dark}}}}}:root[data-theme=dark]{{{dark}}}</style>")
     }
 
     /// CSS for the dashboard, which has its own theme switch.
@@ -267,7 +284,7 @@ pub async fn serve(State(app): State<AppState>, Path(id): Path<String>) -> Respo
 /// Everything the dashboard needs to paint itself.
 pub fn dashboard_json(app: &AppState) -> Value {
     let b = site(app);
-    json!({ "accent": b.accent, "logo": b.logo, "logo_dark": b.logo_dark, "icon": b.icon, "logo_only": b.logo_only, "css": b.dashboard_css(), "icon_url": b.icon_url() })
+    json!({ "accent": b.accent, "logo": b.logo, "logo_dark": b.logo_dark, "icon": b.icon, "share": b.share, "logo_only": b.logo_only, "css": b.dashboard_css(), "icon_url": b.icon_url() })
 }
 
 pub async fn upload(State(app): State<AppState>, u: CurrentUser, body: Bytes) -> ApiResult<Json<Value>> {

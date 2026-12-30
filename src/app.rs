@@ -174,6 +174,15 @@ impl App {
         }
     }
 
+    /// The public address, if it is a real name. Without one nadi only knows its own IP address or localhost,
+    /// and telling search engines that would do harm.
+    pub fn public_name(&self) -> Option<String> {
+        let url = self.public_url();
+        let host = reqwest::Url::parse(&url).ok()?.host_str()?.to_string();
+        let named = host.contains('.') && !host.ends_with(".localhost") && host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_err();
+        named.then_some(url)
+    }
+
     pub fn site_name(&self) -> String {
         self.settings.read().site_name.clone()
     }

@@ -170,7 +170,7 @@ function startEvents() {
     const d = JSON.parse(e.data);
     lastSeen = Date.now();
     if (d.type === 'resync') return resync();
-    if (d.type === 'beat') { S.status.set(d.id, d.s); paintCounts(); }
+    if (d.type === 'beat') { if ((S.status.get(d.id) === 0) !== (d.s === 0)) refreshCounts(); S.status.set(d.id, d.s); paintCounts(); }
     if (d.type === 'monitor' || d.type === 'incident') refreshCounts();
     S.bus.dispatchEvent(new CustomEvent(d.type, { detail: d }));
   };
@@ -235,7 +235,7 @@ function keepFresh(root, reload, { on: types = {}, gap = 700, every = 0 } = {}) 
 async function loadCounts() {
   const c = await api('/counts');
   S.status = new Map(Object.entries(c.status).map(([id, s]) => [+id, s]));
-  S.openIncidents = c.open_incidents;
+  S.openIncidents = c.open_incidents; S.down = c.down;
   paintCounts();
 }
 const refreshCounts = throttle(async () => { if (S.auth?.user && !S.expired) await loadCounts().catch(() => {}); }, 300);
@@ -243,8 +243,23 @@ function paintCounts() {
   const down = [...S.status.values()].filter((s) => s === 0).length;
   const put = (sel, n, what) => { const el = $(sel); if (el) { el.textContent = n || ''; el.hidden = !n; el.title = `${n} ${what}`; } };
   put('#nav-monitors .count', down, 'down'); put('#nav-incidents .count', S.openIncidents, 'open');
-  setTitle(down);
+  setTitle(down); paintDown();
 }
+/** Fixed to the top of every page while a monitor is down. It leaves by itself after the last recovery. */
+function paintDown() {
+  const view = $('#view'), list = (S.down || []).filter((m) => (S.status.get(m.id) ?? 0) === 0);
+  let el = $('#down');
+  if (!view) return;
+  if (!list.length) return el?.remove();
+  if (!el) { el = document.createElement('div'); el.id = 'down'; el.setAttribute('role', 'status'); view.before(el); }
+  const [m] = list, more = list.length - 3;
+  // The time is only for the eye: a screen reader would read the whole line again every minute.
+  const text = String(list.length === 1
+    ? html`<a href="/monitors/${m.id}">${ic('alert')}<b>${m.name} is down</b><span aria-hidden="true">for ${dur(Date.now() - m.since)}</span><em>View monitor${ic('chevron')}</em></a>`
+    : html`<a href="/monitors?state=down">${ic('alert')}<b>${list.length} monitors are down</b><span>${list.slice(0, 3).map((x) => x.name).join(', ')}${more > 0 ? ` and ${more} more` : ''}</span><em>View all${ic('chevron')}</em></a>`);
+  if (el.dataset.text !== text) { el.dataset.text = text; el.innerHTML = text; }
+}
+setInterval(paintDown, 30000);
 
 // ------------------------------------------------------------------ shell
 const hasOwnName = () => S.auth.site_name && S.auth.site_name !== 'nadi';
@@ -778,12 +793,13 @@ async function viewMonitors({ root, query }) {
       ${can('editor') ? html`<button type="button" class="icon-btn more" data-more="${mon.id}" aria-label="Actions for ${mon.name}">${ic('more')}</button>` : html`<span></span>`}</a>`;
   };
   // What a group needs you to know, without opening it.
-  const groupHead = (g, list, closed) => {
-    const bits = [['down', 'down'], ['pending', 'degraded'], ['maint', 'in maintenance'], ['paused', 'paused']].map(([k, w]) => [k, count(list, k), w]).filter((x) => x[1]);
-    const calm = !bits.some(([k]) => k !== 'paused');
+  const groupHead = (g, closed) => {
+    const list = data.monitors.filter((m) => (m.monitor.group_name || '') === g), up = count(list, 'up');
+    const bits = [['down', 'down', 'alert'], ['pending', 'degraded', 'alert'], ['maint', 'in maintenance', 'wrench']].map(([k, w, i]) => [k, count(list, k), w, i]).filter((x) => x[1]);
+    if (!bits.length) bits.push(up ? ['up', up, 'up', 'check'] : ['paused', count(list, 'paused') || list.length, count(list, 'paused') ? 'paused' : 'waiting for a check', 'pause']);
     return html`<div class="mgrid mgrp-h" data-group="${g}">
       <button type="button" class="tw" data-tw="${g}" aria-expanded="${!closed}" aria-label="${closed ? 'Show' : 'Hide'} ${g || 'ungrouped monitors'}">${ic('chevron')}</button>
-      <div class="t"><b>${g || 'Ungrouped'}</b><span>${calm ? `${bits.length ? `${count(list, 'up')} of ${list.length}` : list.length === 1 ? '1 monitor' : `All ${list.length}`} up` : raw(bits.filter(([k]) => k !== 'paused').map(([k, n, w]) => `<span class="${k}">${n} ${w}</span>`).join(', ') + ` of ${list.length}`)}</span></div>
+      <div class="t"><b>${g || 'Ungrouped'}</b>${bits.map(([k, n, w, i], at) => html`<span class="gstat ${k}">${ic(i)}${n === list.length && n > 1 ? `All ${n}` : at ? n : `${n} of ${list.length}`} ${w}</span>`)}</div>
       <span class="c-p squares">${list.map((m) => html`<i class="${key(m)}" title="${m.monitor.name}: ${st(m.status).label}"></i>`)}</span>
       <span class="v c-u ${quietUptime(mean(list.map((m) => m.uptime_24h)))}">${pct(mean(list.map((m) => m.uptime_24h)))}</span>
       <span class="v">${ms(mean(list.map((m) => m.avg_latency_24h)))}</span>
@@ -798,7 +814,7 @@ async function viewMonitors({ root, query }) {
     for (const m of items) { const g = m.monitor.group_name || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); }
     const named = groups.size > 1 || [...groups.keys()][0];
     return html`<div class="mgrid mcols"><span></span><span></span><span class="c-p">Latest checks</span><span class="c-u">Uptime, 24h</span><span>Response</span><span></span></div>
-      ${[...groups].sort(([a, x], [b, y]) => worst(x) - worst(y) || (!a) - (!b)).map(([g, ms2]) => { const closed = !!named && !narrowed && shut.has(g); return html`<section class="mgrp ${closed ? 'shut' : ''}">${named ? groupHead(g, ms2, closed) : ''}${closed ? '' : ms2.map(row)}</section>`; })}`;
+      ${[...groups].sort(([a, x], [b, y]) => worst(x) - worst(y) || (!a) - (!b)).map(([g, ms2]) => { const closed = !!named && !narrowed && shut.has(g); return html`<section class="mgrp ${closed ? 'shut' : ''}">${named ? groupHead(g, closed) : ''}${closed ? '' : ms2.map(row)}</section>`; })}`;
   };
   const sum = () => `${pct(mean(data.monitors.map((m) => m.uptime_24h)))} uptime and ${ms(mean(data.monitors.map((m) => m.avg_latency_24h)))} average response over the last 24 hours.`;
   const tabs = () => html`${FILTERS.filter(([k]) => ['all', 'down', 'up', filter].includes(k) || count(data.monitors, k)).map(([k, l]) => {
@@ -846,7 +862,7 @@ async function viewMonitors({ root, query }) {
       for (const [m] of list_) { const el = $(`[data-m="${m.monitor.id}"]`, root); if (el) el.outerHTML = String(row(m)); }
       for (const g of new Set(list_.map(([m]) => m.monitor.group_name || ''))) {
         const el = $(`.mgrp-h[data-group="${CSS.escape(g)}"]`, root);
-        if (el) el.outerHTML = String(groupHead(g, data.monitors.filter((m) => (m.monitor.group_name || '') === g && shown(m)), el.parentElement.classList.contains('shut')));
+        if (el) el.outerHTML = String(groupHead(g, el.parentElement.classList.contains('shut')));
       }
       const b = $('#tabs', root); if (b) b.innerHTML = String(tabs());
     });
@@ -1364,7 +1380,7 @@ async function viewMaintenance({ root, query }) {
   const item = (m) => {
     const live = m.state === 'in_progress', done = Math.min(100, ((Date.now() - m.starts_at) / (m.ends_at - m.starts_at)) * 100);
     return html`<div class="irow"><span class="dot ${{ in_progress: 'maint', scheduled: 'unknown', completed: 'up' }[m.state]}"></span>
-      <div><h3>${m.title}</h3><div class="meta"><span>${dt(m.starts_at)} to ${dt(m.ends_at)}</span><span>${dur(m.ends_at - m.starts_at)}</span>${m.notify ? '' : html`<span>Silent</span>`}</div>
+      <div><h3>${m.title}</h3><div class="meta"><span>${dt(m.starts_at)} → ${new Date(m.starts_at).toDateString() === new Date(m.ends_at).toDateString() ? new Date(m.ends_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : dt(m.ends_at)}</span><span>${dur(m.ends_at - m.starts_at)}</span>${m.notify ? '' : html`<span>Silent</span>`}</div>
         ${affected(m).length ? html`<div class="meta"><span>${ic('monitor')}${affected(m).join(', ')}</span></div>` : ''}
         ${live ? html`<div class="prog" role="progressbar" aria-valuenow="${Math.round(done)}" aria-valuemin="0" aria-valuemax="100" aria-label="Time passed"><i style="width:${done.toFixed(1)}%"></i></div>` : ''}</div>
       <div class="right">${m.state === 'scheduled' ? `Starts ${until(m.starts_at)}` : live ? `Ends ${until(m.ends_at)}` : `Ended ${ago(m.ends_at)}`}
@@ -1425,27 +1441,42 @@ async function viewMaintenance({ root, query }) {
 }
 
 // ------------------------------------------------------------------ status pages
+/** Without a mail server the Subscribe button only offers a webhook, which few visitors can use. */
+const mailNote = (what) => (S.auth.email_ready ? '' : html`<div class="note warn">${ic('mail')}<span><b>${what}</b> nadi has no mail server to send from yet. ${can('admin') ? html`<a href="/settings/email"><b>Set up email</b></a>` : 'Ask an Admin to add one in Settings, Email.'}</span></div>`);
+async function deletePage(p, subscribers) {
+  const lost = subscribers ? `${plural(subscribers, 'subscriber')} will stop receiving updates and the` : 'The';
+  if (!(await confirmDialog({ title: `Delete ${p.title}?`, body: `${lost} address /status/${p.slug} will stop working. Your monitors and incidents stay.`, confirm: 'Delete page' }))) return false;
+  await api(`/pages/${p.id}`, { method: 'DELETE' }); toast('Status page deleted'); return true;
+}
+
 async function viewPages({ root }) {
   const { pages } = await api('/pages');
   const pub = S.auth.public_url;
   root.innerHTML = String(html`<div class="page">
     ${pageHead('Status pages', S.auth.split_listeners ? html`Served at <b>${bare(pub)}</b>, separate from this private dashboard.` : 'Pages that show your customers what is up.', can('editor') ? html`<a class="btn primary" href="/status-pages/new">${ic('plus')}New status page</a>` : '')}
+    ${pages.some(({ page: p }) => p.is_public && p.allow_subscribe) ? mailNote("Visitors can't subscribe by email.") : ''}
+    ${pages.some(({ page: p }) => p.is_public) && !S.auth.public_named && can('admin') ? html`<div class="note warn">${ic('globe')}<span><b>Search engines can't list your pages correctly.</b> nadi doesn't know their public address, only ${bare(pub)}. <a href="/settings/general"><b>Set the address</b></a></span></div>` : ''}
     ${pages.length ? html`<div class="tw-x"><table class="table"><thead><tr><th>Page</th><th>Visible to</th><th>Monitors</th><th>Subscribers</th><th></th></tr></thead><tbody>
       ${pages.map(({ page: p, monitor_count, subscriber_count, url }) => html`<tr><td><a href="/status-pages/${p.id}"><b>${p.title}</b></a><div class="faint small">/status/${p.slug}</div></td>
         <td><span class="tag ${p.is_public ? 'h5' : 'gray'}">${p.is_public ? 'Everyone' : 'Team only'}</span></td><td>${monitor_count}</td><td>${subscriber_count}</td>
-        <td class="actions"><a class="btn sm" target="_blank" href="${p.is_public ? url : `/preview/${p.slug}`}">Open${ic('external')}</a></td></tr>`)}
+        <td class="actions"><a class="btn sm" target="_blank" href="${p.is_public ? url : `/preview/${p.slug}`}">Open${ic('external')}</a>${can('editor') ? html` <button type="button" class="icon-btn" data-page="${p.id}" aria-label="Actions for ${p.title}">${ic('more')}</button>` : ''}</td></tr>`)}
     </tbody></table></div>`
       : blank('pages', { icon: 'globe', title: 'No status pages yet', text: 'Show customers what is up, what is not, and what you are doing about it.', act: addFirst('New status page', 'href="/status-pages/new"') })}
     ${secHead('Read it as JSON', 'Every public page has a JSON version, so other tools can watch your health.')}
     ${codeBlock(`# full status\nGET ${pub}/api/public/status/<slug>\n\n# answers 503 when something is wrong (maintenance still counts as healthy)\nGET ${pub}/status/<slug>.json?strict=1`, 'http', { title: 'HTTP', copyText: `${pub}/api/public/status/${pages[0]?.page.slug || '<slug>'}` })}
   </div>`);
+  on(root, 'click', '[data-page]', (e, b) => {
+    const { page: p, subscriber_count, url } = pages.find((x) => x.page.id === +b.dataset.page);
+    menu(b, [{ label: 'Edit', icon: 'edit', href: `/status-pages/${p.id}` }, p.is_public && { label: 'Copy link', icon: 'copy', act: () => copy(url, 'Link copied') }, '-',
+      { label: 'Delete', icon: 'trash', danger: true, act: async () => { if (await deletePage(p, subscriber_count)) again(root); } }]);
+  });
 }
 
 async function viewPageForm({ root, params }) {
   const editing = !!params.id;
   if (!editing && !can('editor')) throw Object.assign(new Error("Viewers can't add status pages"), { status: 403 });
   const [{ monitors }, existing] = await Promise.all([api('/monitors'), editing ? api(`/pages/${params.id}`) : null]);
-  const p = existing?.page || { title: hasOwnName() ? S.auth.site_name : '', slug: '', description: '', is_public: true, show_incidents: true, allow_subscribe: true, footer: '', language: '', monitors: [] };
+  const p = existing?.page || { title: hasOwnName() ? S.auth.site_name : '', slug: '', description: '', is_public: true, show_incidents: true, allow_subscribe: true, footer: '', language: '', button_text: '', button_url: '', monitors: [] };
   let items = p.monitors.map((x) => ({ ...x }));
   const names = new Map(monitors.map((m) => [m.monitor.id, m]));
   const ro = !can('editor');
@@ -1459,17 +1490,19 @@ async function viewPageForm({ root, params }) {
   const href = editing && (p.is_public ? existing.url : `/preview/${p.slug}`);
 
   root.innerHTML = String(html`<div class="page">
-    ${pageHead(editing ? p.title : 'New status page', editing ? `/status/${p.slug}` : 'Show customers what is up and what is not.', editing ? html`<a class="btn" target="_blank" href="${href}">View page${ic('external')}</a>` : '', [[editing ? p.title : 'New']])}
+    ${pageHead(editing ? p.title : 'New status page', editing ? `/status/${p.slug}` : 'Show customers what is up and what is not.', editing ? html`${ro ? '' : html`<button type="button" class="btn ghost" data-del>${ic('trash')}Delete</button>`}<a class="btn" target="_blank" href="${href}">View page${ic('external')}</a>` : '', [[editing ? p.title : 'New']])}
     <form id="f">
       ${block('Basics', '', html`<div class="grid2">${field('Title', html`<input type="text" name="title" value="${p.title}" placeholder="Acme Status" required>`)}
           ${field(opt('Address'), html`<input type="text" name="slug" value="${p.slug}" placeholder="acme" class="code">`, `${bare(S.auth.public_url)}/status/…`)}</div>
-        ${field(opt('Description'), html`<input type="text" name="description" value="${p.description}" placeholder="Live status of our API and dashboard.">`)}
+        ${field(opt('Description'), html`<input type="text" name="description" value="${p.description}" placeholder="Live status of our API and dashboard.">`, 'Shown at the top. Search engines and shared links use it too.')}
         ${field(opt('Footer text'), html`<input type="text" name="footer" value="${p.footer}" placeholder="Questions? support@acme.com">`, 'Shown next to the small nadi credit.')}`)}
       ${block(opt('Monitors'), 'Sections group them under a heading.', html`<div id="items">${itemsHtml()}</div>${ro ? '' : html`<select id="add" data-placeholder aria-label="Add a monitor" style="max-width:280px"></select>`}`)}
-      ${block('Options', '', html`${toggle('is_public', p.is_public, 'Public', 'When off, only your team can open it.')}${toggle('show_incidents', p.show_incidents, 'Show incidents', 'Open incidents and recent history.')}${toggle('allow_subscribe', p.allow_subscribe, 'Let visitors subscribe', 'They get updates by email or webhook.')}
+      ${block('Options', '', html`${toggle('is_public', p.is_public, 'Public', 'When off, only your team can open it.')}${toggle('show_incidents', p.show_incidents, 'Show incidents', 'Open incidents and recent history.')}${toggle('allow_subscribe', p.allow_subscribe, 'Let visitors subscribe', 'They get updates by email or webhook.')}<div id="mail" hidden>${mailNote("Visitors can only subscribe with a webhook.")}</div>
         <div class="grid2">${field('Language', html`<select name="language">${options([['', 'Same as the other pages'], ...LANGUAGES], p.language)}</select>`, 'Also for emails to subscribers. Your own text is not translated.')}</div>`)}
+      ${block(opt('Button'), 'Your own button at the top of the page, next to Subscribe.', html`<div class="grid2">${field('Text', html`<input type="text" name="button_text" value="${p.button_text}" placeholder="Contact us" maxlength="40">`)}
+          ${field('Opens', html`<input type="text" name="button_url" value="${p.button_url}" placeholder="https://acme.com/contact" class="code">`, 'A web address, an email address or tel:+62…')}</div>`)}
       ${ro ? '' : block(opt('Branding'), 'For this page only. Anything left empty follows the site branding.', raw('<div id="brand"></div>'))}
-      ${ro ? '' : html`<div class="sticky-actions">${editing ? html`<button type="button" class="btn ghost" id="del" style="margin-right:auto">${ic('trash')}Delete page</button>` : ''}<a class="btn ghost" href="/status-pages">Cancel</a><button class="btn primary">${editing ? 'Save changes' : 'Create page'}</button></div>`}
+      ${ro ? '' : html`<div class="sticky-actions"><a class="btn ghost" href="/status-pages">Cancel</a><button class="btn primary">${editing ? 'Save changes' : 'Create page'}</button></div>`}
     </form>
     ${editing ? html`${secHead('Subscribers')}<div id="subs">${loading()}</div>` : ''}</div>`);
 
@@ -1489,13 +1522,17 @@ async function viewPageForm({ root, params }) {
     const r = await busy(e.target.querySelector('.btn.primary'), () => api(editing ? `/pages/${params.id}` : '/pages', { method: editing ? 'PUT' : 'POST', body }));
     toast(editing ? 'Status page saved' : 'Status page created'); leave(root, `/status-pages/${editing ? params.id : r.id}`);
   };
-  $('#del', root) && ($('#del', root).onclick = async () => { if (await confirmDialog({ title: `Delete ${p.title}?`, body: 'Subscribers will stop receiving updates and the address will stop working.' })) { await api(`/pages/${params.id}`, { method: 'DELETE' }); toast('Status page deleted'); leave(root, '/status-pages'); } });
+  const sub = $('[name=allow_subscribe]', root), warn = () => { $('#mail', root).hidden = !sub.checked; };
+  sub.addEventListener('change', warn); warn();
+  let followers = 0;
+  on(root, 'click', '[data-del]', async () => { if (await deletePage(p, followers)) leave(root, '/status-pages'); });
   if (editing && can('editor')) {
     const loadSubs = async () => {
       let subscribers;
       try { ({ subscribers } = await api(`/pages/${params.id}/subscribers`)); } catch (e) {
         $('#subs', root).innerHTML = String(html`<div class="empty slim"><p>${e.message}</p><button type="button" class="btn" data-subs>Try again</button></div>`); return;
       }
+      followers = subscribers.filter((x) => x.confirmed).length;
       $('#subs', root).innerHTML = String(subscribers.length ? html`<div class="tw-x"><table class="table"><thead><tr><th>Subscriber</th><th>By</th><th>Since</th><th></th></tr></thead><tbody>${subscribers.map((s) => html`<tr><td>${s.target}${s.confirmed ? '' : html` <span class="chip">Not confirmed</span>`}</td><td>${cap(s.kind)}</td><td class="muted">${dateOnly(s.created_at)}</td><td class="actions"><button class="icon-btn" data-unsub="${s.id}" aria-label="Remove ${s.target}">${ic('trash')}</button></td></tr>`)}</tbody></table></div>`
         : blank('people', { slim: true, text: p.allow_subscribe ? 'Nobody has subscribed yet. Visitors do it with the Subscribe button on the page.' : 'Turn on subscriptions above so visitors can follow this page.' }));
     };
@@ -1507,7 +1544,7 @@ async function viewPageForm({ root, params }) {
 
 // ------------------------------------------------------------------ branding editor
 const COLORS = ['#2563EB', '#6D4AFF', '#DB2777', '#E5484D', '#F97316', '#EAB308', '#16A34A', '#0E7C86'];
-const SLOTS = [['logo', 'Logo', 'for light backgrounds', ''], ['logo_dark', 'Logo', 'for dark backgrounds', 'dark'], ['icon', 'Browser icon', 'square', '']];
+const SLOTS = [['logo', 'Logo', 'for light backgrounds', ''], ['logo_dark', 'Logo', 'for dark backgrounds', 'dark'], ['icon', 'Browser icon', 'square', ''], ['share', 'Link preview', '1200 × 630', '']];
 async function uploadImage(file) {
   if (file.size > 512 * 1024) throw new Error('Images can be up to 512 KB');
   const res = await reach('/api/brand/upload', { method: 'POST', body: file, credentials: 'same-origin' });
@@ -1520,7 +1557,7 @@ async function uploadImage(file) {
  * Returns { value } with the current choices.
  */
 function mountBrand(el, initial, { site = null, title = () => S.auth.site_name } = {}) {
-  const v = { accent: '', logo: '', logo_dark: '', icon: '', logo_only: false, ...initial };
+  const v = { accent: '', logo: '', logo_dark: '', icon: '', share: '', logo_only: false, ...initial };
   const inherit = !!site;
   el.innerHTML = String(html`<div class="brand-ed"><div class="stack">
     <div class="field"><span class="lbl">Main color</span><div class="swatches">
@@ -1541,9 +1578,9 @@ function mountBrand(el, initial, { site = null, title = () => S.auth.site_name }
     if (document.activeElement !== hex) hex.value = v.accent;
     color.value = v.accent || site?.accent || '#0a0a0b';
     for (const [k] of SLOTS) {
-      const box = $(`[data-slot=${k}] .box`, el), fallback = k === 'logo_dark' ? v.logo : k === 'icon' ? v.logo || v.logo_dark : v.logo_dark;
+      const box = $(`[data-slot=${k}] .box`, el), fallback = k === 'logo_dark' ? v.logo : k === 'icon' ? v.logo || v.logo_dark : k === 'share' ? '' : v.logo_dark;
       const src = v[k] || fallback;
-      box.innerHTML = String(src ? html`<img src="/brand/${src}" alt="" style="${v[k] ? '' : 'opacity:.35'}">` : inherit ? 'Uses the site logo' : 'Drop an image here');
+      box.innerHTML = String(src ? html`<img src="/brand/${src}" alt="" style="${v[k] ? '' : 'opacity:.35'}">` : k === 'share' ? 'Shown when someone shares a link. PNG or JPG' : inherit ? 'Uses the site logo' : 'Drop an image here');
       $(`[data-slot=${k}] [data-clear]`, el).hidden = !v[k];
     }
     const own = v.logo || v.logo_dark, eff = own ? v : site || v;
@@ -1559,11 +1596,12 @@ function mountBrand(el, initial, { site = null, title = () => S.auth.site_name }
   const setColor = (c) => { v.accent = c; paint(); };
   const setFile = async (slot, file) => {
     if (!file) return;
+    if (slot === 'share' && file.type === 'image/svg+xml') return toast('Use a PNG or JPG here. Other apps don’t show SVG in link previews.', 'err');
     const btn = $(`[data-slot=${slot}] [data-up]`, el);
     const { id, url } = await busy(btn, () => uploadImage(file));
     v[slot] = id;
     // Wide logos nearly always contain the company name already.
-    if (slot !== 'icon') await new Promise((done) => { const im = new Image(); im.onload = () => { v.logo_only = im.naturalWidth > im.naturalHeight * 2.2; done(); }; im.onerror = done; im.src = url; });
+    if (slot.startsWith('logo')) await new Promise((done) => { const im = new Image(); im.onload = () => { v.logo_only = im.naturalWidth > im.naturalHeight * 2.2; done(); }; im.onerror = done; im.src = url; });
     paint();
   };
   on(el, 'click', '.swatch', (e, b) => setColor(b.dataset.c));
@@ -1582,15 +1620,15 @@ function mountBrand(el, initial, { site = null, title = () => S.auth.site_name }
 }
 // ------------------------------------------------------------------ notification channels
 const KINDS = {
-  slack: { name: 'Slack', help: 'https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://hooks.slack.com/services/…'], ['mention', 'Mention on outages', 'text', '<!channel>', 'Such as <!here>, <!subteam^S123> or <@U123>.', true]] },
+  slack: { name: 'Slack', help: 'https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://hooks.slack.com/services/…'], ['mention', 'Mention on outages', 'mention', '@channel', html`Pick one, or paste a member ID like <b>U012AB3CD</b>: open the person’s profile in Slack, then <b>⋮</b> and <b>Copy member ID</b>. A group ID starts with <b>S</b>. “Send test” mentions nobody.`, true]] },
   webhook: { name: 'Webhook', desc: 'Any service with an HTTP API', fields: [['url', 'Endpoint URL', 'url', 'https://ops.example.com/hooks/nadi'], ['method', 'Method', 'select', ['POST', 'PUT', 'GET']], ['format', 'Message', 'select', [['nadi', "nadi's JSON"], ['json', 'My own JSON'], ['form', 'My own form fields'], ['text', 'My own text']]], ['body', 'Your message', 'body', '{\n  "text": "{{emoji}} {{title}}\\n{{message}}\\n{{url}}"\n}'], ['expect', 'The answer must contain', 'more', '"status": true', 'For services that say OK even when sending failed.', true], ['secret', 'Signing secret', 'text', 'A long random text', 'Adds X-Nadi-Signature: sha256=HMAC(secret, timestamp + "." + body).', true], ['headers', 'Extra headers', 'textarea', 'X-Api-Key: …', '', true]] },
-  email: { name: 'Email', desc: 'Via your SMTP server', fields: [['to', 'Recipients', 'text', 'oncall@acme.com, cto@acme.com', 'Separate addresses with commas. Set up the mail server in Settings, Email.']] },
-  discord: { name: 'Discord', help: 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks', desc: 'Channel webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://discord.com/api/webhooks/…']] },
-  telegram: { name: 'Telegram', help: 'https://core.telegram.org/bots/tutorial', desc: 'Bot message', fields: [['bot_token', 'Bot token', 'text', '123456:ABC-DEF…'], ['chat_id', 'Chat ID', 'text', '-1001234567890']] },
+  email: { name: 'Email', desc: 'Via your SMTP server', fields: [['to', 'Recipients', 'text', 'oncall@acme.com, cto@acme.com', 'Separate addresses with commas.']] },
+  discord: { name: 'Discord', help: 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks', desc: 'Channel webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://discord.com/api/webhooks/…'], ['mention', 'Mention on outages', 'mention', '@here', 'Pick one, or paste a user ID. For a role, put & before its ID. “Send test” mentions nobody.', true]] },
+  telegram: { name: 'Telegram', help: 'https://core.telegram.org/bots/tutorial', desc: 'Bot message', fields: [['bot_token', 'Bot token', 'text', '123456:ABC-DEF…'], ['chat_id', 'Chat ID', 'text', '-1001234567890'], ['mention', 'Mention on outages', 'mention', '@budi, @ann', 'Usernames of people in the chat. “Send test” mentions nobody.', true]] },
   teams: { name: 'Microsoft Teams', help: 'https://support.microsoft.com/en-us/workflows/send-messages-in-teams-using-incoming-webhooks', desc: 'Workflow / incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://…webhook.office.com/…']] },
-  google_chat: { name: 'Google Chat', help: 'https://developers.google.com/workspace/chat/quickstart/webhooks', desc: 'Space webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://chat.googleapis.com/v1/spaces/…']] },
-  mattermost: { name: 'Mattermost', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://mattermost.example.com/hooks/…']] },
-  rocketchat: { name: 'Rocket.Chat', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://chat.example.com/hooks/…']] },
+  google_chat: { name: 'Google Chat', help: 'https://developers.google.com/workspace/chat/quickstart/webhooks', desc: 'Space webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://chat.googleapis.com/v1/spaces/…'], ['mention', 'Mention on outages', 'mention', '@all', 'Pick @all, or paste a user ID. “Send test” mentions nobody.', true]] },
+  mattermost: { name: 'Mattermost', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://mattermost.example.com/hooks/…'], ['mention', 'Mention on outages', 'mention', '@channel', 'Pick one, or type a username. “Send test” mentions nobody.', true]] },
+  rocketchat: { name: 'Rocket.Chat', desc: 'Incoming webhook', fields: [['webhook_url', 'Webhook URL', 'url', 'https://chat.example.com/hooks/…'], ['mention', 'Mention on outages', 'mention', '@all', 'Pick one, or type a username. “Send test” mentions nobody.', true]] },
   pagerduty: { name: 'PagerDuty', help: 'https://docs.pagerduty.com/incident-management/services/services-and-integrations', desc: 'Events API v2 · auto-resolves', fields: [['routing_key', 'Integration / routing key', 'text', 'R0123…']] },
   opsgenie: { name: 'Opsgenie', desc: 'Alerts API · auto-closes', fields: [['api_key', 'API key', 'text', ''], ['region', 'Region', 'select', ['us', 'eu']]] },
   ntfy: { name: 'ntfy', help: 'https://docs.ntfy.sh/', desc: 'Push to phone & desktop', fields: [['server', 'Server', 'url', 'https://ntfy.sh', '', true], ['topic', 'Topic', 'text', 'acme-alerts'], ['token', 'Access token', 'text', 'tk_…', '', true]] },
@@ -1600,9 +1638,17 @@ const KINDS = {
 /** The service's own logo. Webhook and email aren't services, so they get plain icons. */
 const kindLogo = (k) => html`<span class="klogo" aria-hidden="true">${k === 'webhook' || k === 'email' || !KINDS[k] ? ic(k === 'email' ? 'mail' : 'code') : html`<img src="/assets/channels/${k}.${k === 'google_chat' ? 'png' : 'svg'}" alt="">`}</span>`;
 
+const [EVERYONE, ONLINE] = ['Everyone in the channel', 'Everyone who is online'];
+const MENTIONS = { slack: [['@channel', EVERYONE], ['@here', ONLINE]], discord: [['@everyone', EVERYONE], ['@here', ONLINE]], google_chat: [['@all', 'Everyone in the space']],
+  mattermost: [['@channel', EVERYONE], ['@here', ONLINE]], rocketchat: [['@all', EVERYONE], ['@here', ONLINE]] };
+for (const [k, list] of Object.entries(MENTIONS)) combos[`mention-${k}`] = () => list.map(([v, note]) => ({ v, note }));
+/** Slack and Google Chat used to be written in their own code. */
+const plainMention = (v = '') => v.replace(/<!(\w+)>/g, '@$1').replace(/<!subteam\^(\w+)[^>]*>/g, '$1').replace(/<@&(\d+)>/g, '&$1').replace(/<@(\w+)>/g, '$1').replace(/<users\/(\w+)>/g, (_, x) => (x === 'all' ? '@all' : x)).trim().split(/[\s,]+/).filter(Boolean).join(', ');
+
 /** The settings of one kind of channel. `brief` leaves out the advanced ones. */
-const channelFields = (kind, cfg, { brief = false } = {}) => KINDS[kind].fields.filter((f) => !brief || !(['textarea', 'body', 'more'].includes(f[2]) || f[0] === 'format')).map(([key, label, type, ph, hint, spare]) => field(spare ? opt(label) : label,
+const channelFields = (kind, cfg, { brief = false } = {}) => KINDS[kind].fields.filter((f) => !brief || !(['textarea', 'body', 'more', 'mention'].includes(f[2]) || f[0] === 'format')).map(([key, label, type, ph, hint, spare]) => field(spare ? opt(label) : label,
   type === 'select' ? html`<select name="cfg.${key}">${options(ph.map((o) => [o].flat().length > 1 ? o : [o, o]), cfg[key] || [ph[0]].flat()[0])}</select>`
+    : type === 'mention' ? combo(`mention-${kind}`, html`name="cfg.${key}" value="${plainMention(cfg[key])}" placeholder="${ph}" class="code" spellcheck="false"`, { many: true })
     : type === 'body' ? codeEditor(`cfg.${key}`, cfg[key] || '', { placeholder: ph, label })
     : type === 'textarea' ? codeEditor(`cfg.${key}`, headerLines(cfg[key]), { lang: 'headers', placeholder: ph, label })
       : html`<input type="${type === 'url' ? 'url' : 'text'}" name="cfg.${key}" value="${cfg[key] || ''}" placeholder="${ph}" class="code" autocomplete="off">`, hint || ''));
@@ -1675,6 +1721,7 @@ async function viewChannels({ root }) {
     const m = modal(html`<form id="cf"><div class="modal-h">${kindLogo(kind)}<h3>${existing ? existing.name : `Add ${def.name}`}</h3></div><div class="modal-b">
       ${field('Name', html`<input type="text" name="name" value="${existing?.name || def.name}" required autofocus>`)}
       ${def.help ? html`<a class="ext" href="${def.help}" target="_blank" rel="noopener">How to set this up in ${def.name}</a>` : ''}
+      ${kind === 'email' ? mailNote("These emails can't be sent.") : ''}
       ${channelFields(kind, existing?.config || {})}
       ${toggle('is_default', existing ? existing.is_default : true, 'Use for new monitors', 'Also receives maintenance and incident alerts.')}
       ${existing ? toggle('enabled', existing.enabled, 'Turned on') : toggle('apply_to_all', true, 'Use for all existing monitors')}

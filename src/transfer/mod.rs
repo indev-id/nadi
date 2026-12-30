@@ -82,7 +82,8 @@ fn export_json(c: &Connection, secrets: bool) -> Result<Value, AppError> {
         let p = p.with_monitors(c)?;
         pages.push(json!({
             "slug": p.slug, "title": p.title, "description": p.description, "is_public": p.is_public, "show_incidents": p.show_incidents,
-            "allow_subscribe": p.allow_subscribe, "footer": p.footer, "accent": p.brand.accent, "language": p.language, "monitors": p.monitors,
+            "allow_subscribe": p.allow_subscribe, "footer": p.footer, "accent": p.brand.accent, "language": p.language,
+            "button_text": p.button_text, "button_url": p.button_url, "monitors": p.monitors,
         }));
     }
     Ok(json!({
@@ -356,9 +357,10 @@ fn apply(c: &Connection, f: File, plan: &Plan, only: Option<&Only>, all_paused: 
         if brand.clean(c).is_err() {
             brand = Brand::default();
         }
+        let button = crate::api::pages::button(&p.button_text, &p.button_url).unwrap_or_default();
         c.execute(
-            "INSERT INTO status_pages(slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,language,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            params![p.slug, p.title, p.description, p.is_public, p.show_incidents, p.allow_subscribe, p.footer, serde_json::to_string(&brand)?, p.language, now],
+            "INSERT INTO status_pages(slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,language,button_text,button_url,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![p.slug, p.title, p.description, p.is_public, p.show_incidents, p.allow_subscribe, p.footer, serde_json::to_string(&brand)?, p.language, button.0, button.1, now],
         )?;
         let id = c.last_insert_rowid();
         let shown: Vec<PageMonitor> =

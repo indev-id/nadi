@@ -16,11 +16,24 @@ Add a channel under **Notifications**, and press **Send test** to see that it ar
 
 "Down" and "back up" are two messages. The second one says how long it took.
 
+## Mention someone
+
+**Mention on outages** wakes up the right people when something is down, or an incident is critical. Other messages and
+**Send test** mention nobody. Separate several with commas.
+
+| Channel | You can enter |
+| --- | --- |
+| Slack | `@channel`, `@here`, a member ID (`U012AB3CD`) or a group ID (`S0614TZR7`). Copy a member ID from **⋮** in their profile |
+| Discord | `@everyone`, `@here`, a user ID, or `&` and a role ID |
+| Google Chat | `@all` or a user ID |
+| Telegram | Usernames |
+| Mattermost, Rocket.Chat | `@channel` or `@all`, `@here`, or usernames |
+
 ## Set up a channel
 
 | | Channel | What you need |
 | :-: | --- | --- |
-| <img src="../web/channels/slack.svg" alt="" width="18"> | Slack | An [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/). It can mention someone when something is down: `<!here>`, `<!channel>`, `<@U123>` or a group with `<!subteam^S123>` |
+| <img src="../web/channels/slack.svg" alt="" width="18"> | Slack | An [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/). It can [mention someone](#mention-someone) |
 | <img src="../web/channels/discord.svg" alt="" width="18"> | Discord | A [webhook of the channel](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks) |
 | <img src="../web/channels/teams.svg" alt="" width="18"> | Microsoft Teams | The URL of a workflow that posts to a channel when a webhook request comes in |
 | <img src="../web/channels/google_chat.png" alt="" width="18"> | Google Chat | A webhook of the space |
@@ -81,7 +94,7 @@ nadi sends a `POST`, or a `PUT` if you prefer, with your own headers if you add 
   "maintenance": null,
   "dedup_key": "nadi-monitor-6",
   "timestamp": 1797877873732,
-  "source": { "name": "Acme", "app": "nadi", "version": "0.3.0" }
+  "source": { "name": "Acme", "app": "nadi", "version": "0.4.0" }
 }
 ```
 
