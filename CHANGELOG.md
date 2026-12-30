@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - A red bar stays at the top of the dashboard while a monitor is down, and the menu counts problems in badges
 - Status pages have a menu: **Status**, **Maintenance** and **Incident history**. The last two go month by month
