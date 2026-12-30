@@ -195,6 +195,8 @@ struct PageData {
     own_words: String,
     active: Vec<(Incident, Option<Latest>)>,
     maintenance: Vec<Maintenance>,
+    /// The services of this page that an open incident concerns.
+    affected: HashMap<i64, Vec<String>>,
 }
 
 /// The newest update of an incident.
@@ -225,6 +227,8 @@ struct Day {
     down_ms: i64,
     maintenance: Vec<String>,
     incidents: Vec<String>,
+    /// In a group: the services that were down.
+    broken: Vec<String>,
 }
 
 const DAYS: i64 = 90;
@@ -279,7 +283,7 @@ async fn build(app: &AppState, slug: String, require_public: bool) -> ApiResult<
     let now = now_ms();
     let today = day_of(now);
     let since = (today - DAYS + 1) * DAY_MS;
-    let (page, names, mut days, active, maintenance) = app
+    let (page, names, mut days, active, affected, maintenance) = app
         .db
         .call(move |c| {
             let page = StatusPage::by_slug(c, &slug)?;
@@ -324,11 +328,14 @@ async fn build(app: &AppState, slug: String, require_public: bool) -> ApiResult<
             for (id, from) in broke {
                 add(id, from, now);
             }
-            let mut active = vec![];
+            let (mut active, mut concerns) = (vec![], HashMap::new());
             if page.show_incidents {
                 let sql = format!("SELECT {INCIDENT_COLS} FROM incidents WHERE {} AND status!='resolved' ORDER BY created_at DESC LIMIT 30", on_page("incidents.id"));
                 let list: Vec<Incident> = c.prepare(&sql)?.query_map([page.id], Incident::from_row)?.collect::<Result<_, _>>()?;
                 active = with_latest(c, list)?;
+                for (i, _) in &active {
+                    concerns.insert(i.id, affected(c, i.id, Some(page.id))?);
+                }
                 let sql = format!(
                     "SELECT im.monitor_id, i.title, i.created_at, COALESCE(i.resolved_at, ?1) FROM incidents i JOIN incident_monitors im ON im.incident_id=i.id
                      WHERE i.visibility='public' AND COALESCE(i.resolved_at, ?1) >= ?1 - {} AND im.monitor_id IN {} ORDER BY i.created_at LIMIT 1000",
@@ -357,7 +364,7 @@ async fn build(app: &AppState, slug: String, require_public: bool) -> ApiResult<
                 }
             }
             maintenance.retain(|m| m.state != "completed");
-            Ok((page, names, days, active, maintenance))
+            Ok((page, names, days, active, concerns, maintenance))
         })
         .await?;
 
@@ -387,7 +394,7 @@ async fn build(app: &AppState, slug: String, require_public: bool) -> ApiResult<
     let lang = Lang::of(&page.language, &app.settings.read().language);
     let (indicator, own_words) = headline(&statuses, &severities, lang);
     let headline = headline(&statuses, &severities, Lang::En).1;
-    Ok(PageData { page, monitors, indicator, headline, lang, own_words, active, maintenance })
+    Ok(PageData { page, monitors, indicator, headline, lang, own_words, active, maintenance, affected })
 }
 
 /// Placeholders from ?2 on, for a statement that uses the same list twice.
@@ -768,11 +775,16 @@ impl<'a> Frame<'a> {
         if self.preview && !p.is_public {
             body.push_str(&format!(r#"<div class="preview-note">{}</div>"#, lang.t("Private page. Only signed-in members can see it.")));
         }
-        let own = if p.button_url.is_empty() { String::new() } else { format!(r#"<a class="btn" href="{}">{}</a>"#, esc(&p.button_url), esc(&p.button_text)) };
-        let subscribe = match (p.allow_subscribe, self.preview) {
-            (true, false) => format!(r#"<button type="button" class="btn cta" data-open="sub">{}</button>"#, lang.t("Subscribe to updates")),
-            (true, true) => format!(r#"<button type="button" class="btn cta" disabled title="{}">{}</button>"#, lang.t("Visitors can use this on the public page."), lang.t("Subscribe to updates")),
+        let own = if p.button_url.is_empty() { String::new() } else { format!(r#"<a class="btn own" href="{}">{}</a>"#, esc(&p.button_url), esc(&p.button_text)) };
+        let act = match (p.allow_subscribe, self.preview) {
+            (true, false) => r#" data-open="sub""#.to_string(),
+            (true, true) => format!(r#" disabled title="{}""#, lang.t("Visitors can use this on the public page.")),
             _ => String::new(),
+        };
+        let subscribe = if act.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<button type="button" class="btn cta" aria-label="{0}"{act}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.8" y="4.6" width="14.4" height="10.8" rx="2.4"/><path d="m3.4 6.3 6.6 4.9 6.6-4.9"/></svg><span>{0}</span></button>"#, lang.t("Subscribe"))
         };
         let tabs: String = [(View::Status, lang.t("Status")), (View::Maintenance, lang.t("Maintenance")), (View::Incidents, lang.t("Incident history"))]
             .into_iter()
@@ -780,8 +792,7 @@ impl<'a> Frame<'a> {
             .map(|(v, name)| format!(r#"<a href="{base}{}"{}>{name}</a>"#, v.path(), if v == at { r#" aria-current="page""# } else { "" }))
             .collect();
         body.push_str(&format!(
-            r#"<div class="wrap"><header class="top">{brand}<div class="acts">{own}{subscribe}</div></header>
-<nav class="nav" aria-label="{menu}"><div>{tabs}</div>{theme}</nav><main>{content}</main>"#,
+            r#"<div class="wrap"><header class="top menu">{brand}<nav class="nav" aria-label="{menu}">{tabs}</nav><div class="acts">{theme}{own}{subscribe}</div></header><main>{content}</main>"#,
             brand = header_brand(&self.brand, &p.title, Some(&base)),
             menu = lang.t("Pages"),
             theme = theme_button(lang),
@@ -870,7 +881,7 @@ fn bars(lang: Lang, days: &[Day], today: i64) -> String {
             tip.push(lang.f("Down for {}", &[&lang.duration(d.down_ms)]));
         }
         let mut more = String::new();
-        for (key, titles) in [("m", &d.maintenance), ("i", &d.incidents)] {
+        for (key, titles) in [("d", &d.broken), ("m", &d.maintenance), ("i", &d.incidents)] {
             if !titles.is_empty() {
                 let list: Vec<String> = titles.iter().take(3).map(|t| truncate(&t.replace('\n', " "), 90)).collect();
                 more.push_str(&format!(r#" data-{key}="{}""#, esc(&list.join("\n"))));
@@ -911,6 +922,49 @@ fn group_state(lang: Lang, statuses: &[i8]) -> String {
     parts.concat()
 }
 
+/// Something that is going on: what, whom it concerns, the latest news and how far along it is.
+fn alert(lang: Lang, kind: &str, title: &str, names: &[String], when: &str, text: &str, progress: &str) -> String {
+    let concerns = if names.is_empty() { String::new() } else { format!("<span>{} {}</span>", lang.t("Affected:"), esc(&names.join(", "))) };
+    let text = if text.is_empty() { String::new() } else { format!(r#"<div class="md">{text}</div>"#) };
+    format!(r#"<article class="alert {kind}">{}<div><h2>{title}</h2><p class="facts">{concerns}<span>{when}</span></p>{text}{progress}</div></article>"#, icon(kind))
+}
+
+/// The way of an incident from the first report to the fix, up to where it is now.
+fn stages(lang: Lang, now: &str) -> String {
+    const ALL: [&str; 4] = ["investigating", "identified", "monitoring", "resolved"];
+    let at = ALL.iter().position(|s| *s == now).unwrap_or(0);
+    let list: String = ALL
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            let state = if n == at { r#" class="done" aria-current="step""# } else if n < at { r#" class="done""# } else { "" };
+            format!("<li{state}>{}</li>", esc(&word(lang, s)))
+        })
+        .collect();
+    format!(r#"<ol class="stages">{list}</ol>"#)
+}
+
+/// All services of a group as one: a day is as bad as it was for them together.
+fn together(list: &[&PageMon]) -> Vec<Day> {
+    let mut out = vec![Day::default(); DAYS as usize];
+    for m in list {
+        for (sum, d) in out.iter_mut().zip(&m.days) {
+            (sum.up, sum.down) = (sum.up + d.up, sum.down + d.down);
+            if d.down > 0 {
+                sum.broken.push(m.name.clone());
+            }
+            for (all, new) in [(&mut sum.maintenance, &d.maintenance), (&mut sum.incidents, &d.incidents)] {
+                for t in new {
+                    if !all.contains(t) {
+                        all.push(t.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
     let today = day_of(now_ms());
     let (p, lang) = (&d.page, d.lang);
@@ -935,27 +989,42 @@ fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
         "major" => 1,
         _ => 2,
     });
-    for (i, u) in active {
-        body.push_str(&format!(
-            r#"<div class="inc {sev}"><div class="inc-h"><h2><a href="{base}/incidents/{id}">{title}</a></h2><span class="tag">{status}</span></div>{upd}<div class="meta">{time}</div></div>"#,
-            sev = esc(&i.severity),
-            id = i.id,
-            status = esc(&word(lang, &i.status)),
-            title = esc(&i.title),
-            upd = u.as_ref().map(|u| format!(r#"<div class="md">{}</div>"#, markdown::render(own(lang, &u.body)))).unwrap_or_default(),
-            time = lang.f("Started {}", &[&time_tag(lang, i.created_at)]),
-        ));
-    }
     // Work in progress matters now; planned work goes below the services.
     let (ongoing, planned): (Vec<_>, Vec<_>) = d.maintenance.iter().partition(|m| m.state == "in_progress");
-    for m in ongoing {
-        body.push_str(&format!(
-            r#"<div class="inc maint"><div class="inc-h"><h2>{title}</h2><span class="tag">{tag}</span></div><div class="md">{desc}</div><div class="meta">{span}</div></div>"#,
-            title = esc(&m.title),
-            desc = markdown::render(&m.description),
-            tag = lang.t("Maintenance"),
-            span = lang.f("{} to {}", &[&time_tag(lang, m.starts_at), &time_tag(lang, m.ends_at)]),
+    let mut alerts = String::new();
+    for (i, u) in active {
+        let kind = if i.severity == "critical" { "down" } else { "pending" };
+        let names = d.affected.get(&i.id).map(Vec::as_slice).unwrap_or_default();
+        alerts.push_str(&alert(
+            lang,
+            kind,
+            &format!(r#"<a href="{base}/incidents/{}">{}</a>"#, i.id, esc(&i.title)),
+            names,
+            &lang.f("Started {} ago", &[&lang.duration(now_ms() - i.created_at)]),
+            &u.as_ref().map(|u| markdown::render(own(lang, &u.body))).unwrap_or_default(),
+            &stages(lang, &i.status),
         ));
+    }
+    for m in ongoing {
+        let names: Vec<String> = d.monitors.iter().filter(|x| m.monitor_ids.contains(&x.id)).map(|x| x.name.clone()).collect();
+        let done = (now_ms() - m.starts_at) as f64 / (m.ends_at - m.starts_at).max(1) as f64 * 100.0;
+        alerts.push_str(&alert(
+            lang,
+            "maint",
+            &esc(&m.title),
+            &names,
+            &lang.f("{} left of {}", &[&lang.duration(m.ends_at - now_ms()), &lang.duration(m.ends_at - m.starts_at)]),
+            &markdown::render(&m.description),
+            &format!(
+                r#"<div class="meter"><i style="width:{:.0}%"></i></div><div class="ends"><span>{}</span><span>{}</span></div>"#,
+                done.clamp(2.0, 100.0),
+                time_tag(lang, m.starts_at),
+                time_tag(lang, m.ends_at)
+            ),
+        ));
+    }
+    if !alerts.is_empty() {
+        body.push_str(&format!(r#"<section class="alerts" aria-label="{}">{alerts}</section>"#, lang.t("Happening now")));
     }
 
     let mut order: Vec<&str> = vec![];
@@ -966,43 +1035,56 @@ fn render_status(app: &AppState, d: &PageData, preview: bool) -> Html<String> {
     }
     for section in order {
         let list: Vec<&PageMon> = d.monitors.iter().filter(|m| m.section == section).collect();
-        body.push_str(r#"<section class="list">"#);
-        if !section.is_empty() {
+        let axis = |uptime: Option<f64>| {
+            let uptime = uptime.map(|u| lang.f("{} uptime", &[&lang.percent(u)])).unwrap_or_else(|| "—".into());
+            let (ago, today) = (lang.f("{} days ago", &[&DAYS.to_string()]), lang.t("Today"));
+            (format!(r#"<div class="axis"><span>{ago}</span><span class="ut">{uptime}</span><span>{today}</span></div>"#), uptime)
+        };
+        let close = if section.is_empty() {
+            body.push_str(r#"<section class="list">"#);
+            "</section>"
+        } else {
+            // A group with several services starts closed, with all of them summed up.
             let statuses: Vec<i8> = list.iter().map(|m| m.status).collect();
-            // For a single service, its own line says it all.
-            let state = if list.len() > 1 { group_state(lang, &statuses) } else { String::new() };
-            body.push_str(&format!(r#"<div class="sec-h"><h2 class="sec">{}</h2><div class="sum">{state}</div></div>"#, esc(section)));
-        }
+            let mut days = together(&list);
+            if list.len() == 1 {
+                days.clone_from(&list[0].days);
+            }
+            let (axis, uptime) = axis(crate::api::monitors::ratio(days.iter().map(|d| d.up).sum(), days.iter().map(|d| d.down).sum()));
+            body.push_str(&format!(
+                r#"<details class="list group" data-group="{name}"{open}><summary><div class="sec-h"><svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 5 5 5-5 5"/></svg><h2 class="sec">{name}</h2><div class="sum">{state}</div></div><div class="whole"><div class="bars" role="img" aria-label="{name}, {label}: {uptime}">{bars}</div>{axis}</div></summary>"#,
+                name = esc(section),
+                open = if list.len() > 1 { "" } else { " open" },
+                state = if list.len() > 1 { group_state(lang, &statuses) } else { String::new() },
+                label = lang.t("Last 90 days"),
+                bars = bars(lang, &days, today),
+            ));
+            "</details>"
+        };
         let level = if section.is_empty() { "h2" } else { "h3" };
         for m in list {
             let (cls, word) = status_word(lang, m.status);
-            let uptime = m.uptime_90d.map(|u| lang.f("{} uptime", &[&lang.percent(u)])).unwrap_or_else(|| "—".into());
+            let (axis, uptime) = axis(m.uptime_90d);
             body.push_str(&format!(
                 r#"<div class="svc"><div class="svc-h"><{level} class="name">{name}</{level}><span class="st {cls}">{icon}{word}</span></div>
-<div class="bars" tabindex="0" role="img" aria-label="{name}, {days}: {uptime}">{bars}</div><div class="axis"><span>{ago}</span><span class="ut">{uptime}</span><span>{today}</span></div></div>"#,
+<div class="bars" tabindex="0" role="img" aria-label="{name}, {days}: {uptime}">{bars}</div>{axis}</div>"#,
                 name = esc(&m.name),
                 icon = icon(if matches!(m.status, UP | DOWN | PENDING | MAINTENANCE) { cls } else { "none" }),
                 days = lang.t("Last 90 days"),
                 bars = bars(lang, &m.days, today),
-                ago = lang.f("{} days ago", &[&DAYS.to_string()]),
-                today = lang.t("Today"),
             ));
         }
-        body.push_str("</section>");
+        body.push_str(close);
     }
     if d.monitors.is_empty() {
         body.push_str(&blank_services(lang));
     }
 
     if !planned.is_empty() {
-        body.push_str(&format!(r#"<section class="past"><h2 class="sec">{}</h2>"#, lang.t("Planned maintenance")));
+        body.push_str(&format!(r#"<section class="list past"><h2 class="sec">{}</h2>"#, lang.t("Planned maintenance")));
         for m in planned {
-            body.push_str(&format!(
-                r#"<div class="plan"><div class="inc-h"><h3>{title}</h3><span class="meta">{span}</span></div><div class="md">{desc}</div></div>"#,
-                title = esc(&m.title),
-                desc = markdown::render(&m.description),
-                span = lang.f("{} to {}", &[&time_tag(lang, m.starts_at), &time_tag(lang, m.ends_at)]),
-            ));
+            let names: Vec<String> = d.monitors.iter().filter(|x| m.monitor_ids.contains(&x.id)).map(|x| x.name.clone()).collect();
+            body.push_str(&work(lang, m, &names, "h3"));
         }
         body.push_str("</section>");
     }
@@ -1085,7 +1167,7 @@ fn list_maintenance(lang: Lang, h: &History, body: &mut String) {
     if h.maintenance.is_empty() {
         body.push_str(&blank_rows(lang.t("No maintenance"), lang.t("Nothing is planned, and there was none in the last 12 months.")));
     }
-    for (state, kind, title) in [("in_progress", "maint", lang.t("Running now")), ("scheduled", "next", lang.t("Upcoming")), ("completed", "up", lang.t("Completed"))] {
+    for (state, title) in [("in_progress", lang.t("Running now")), ("scheduled", lang.t("Upcoming")), ("completed", lang.t("Completed"))] {
         let mut list: Vec<_> = h.maintenance.iter().filter(|(m, _)| m.state == state).collect();
         if list.is_empty() {
             continue;
@@ -1096,18 +1178,35 @@ fn list_maintenance(lang: Lang, h: &History, body: &mut String) {
         }
         body.push_str(&format!(r#"<section class="list"><h2 class="sec">{title}</h2>"#));
         for (m, names) in list {
-            body.push_str(&format!(
-                r#"<article class="row">{icon}<div><h3>{title}</h3><p class="meta">{span}</p><div class="md">{desc}</div>{affected}</div><span class="tag plain">{long}</span></article>"#,
-                icon = icon(kind),
-                title = esc(&m.title),
-                span = lang.f("{} to {}", &[&time_tag(lang, m.starts_at), &time_tag(lang, m.ends_at)]),
-                desc = markdown::render(&m.description),
-                affected = affected_line(lang, names),
-                long = lang.duration(m.ends_at - m.starts_at),
-            ));
+            body.push_str(&work(lang, m, names, "h3"));
         }
         body.push_str("</section>");
     }
+}
+
+/// From when to when. The page leaves out the second date when it's the same day.
+fn range(lang: Lang, from: i64, to: i64) -> String {
+    format!(r#"<span class="range">{} <span class="to" aria-hidden="true">→</span><span class="vh">{}</span> {}</span>"#, time_tag(lang, from), lang.t("to"), time_tag(lang, to))
+}
+
+/// One maintenance: what, when it starts, from when to when, how long, and whom it concerns.
+fn work(lang: Lang, m: &Maintenance, names: &[String], level: &str) -> String {
+    let now = now_ms();
+    let (kind, tag) = match m.state {
+        "in_progress" => ("maint", format!(r#"<span class="tag maint">{}</span>"#, lang.f("{} left", &[&lang.duration(m.ends_at - now)]))),
+        "scheduled" => ("next", format!(r#"<span class="tag next">{}</span>"#, lang.until(m.starts_at - now))),
+        _ => ("up", String::new()),
+    };
+    let text = markdown::render(&m.description);
+    format!(
+        r#"<article class="row">{icon}<div><{level}>{title}</{level}><p class="facts">{range}<span>{long}</span></p>{text}{affected}</div>{tag}</article>"#,
+        icon = icon(kind),
+        title = esc(&m.title),
+        range = range(lang, m.starts_at, m.ends_at),
+        long = lang.duration(m.ends_at - m.starts_at),
+        text = if text.trim().is_empty() { String::new() } else { format!(r#"<div class="md">{text}</div>"#) },
+        affected = affected_line(lang, names),
+    )
 }
 
 /// The outline of a list, with the reason why it is empty.

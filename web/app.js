@@ -1365,7 +1365,7 @@ async function viewMaintenance({ root, query }) {
   const item = (m) => {
     const live = m.state === 'in_progress', done = Math.min(100, ((Date.now() - m.starts_at) / (m.ends_at - m.starts_at)) * 100);
     return html`<div class="irow"><span class="dot ${{ in_progress: 'maint', scheduled: 'unknown', completed: 'up' }[m.state]}"></span>
-      <div><h3>${m.title}</h3><div class="meta"><span>${dt(m.starts_at)} to ${dt(m.ends_at)}</span><span>${dur(m.ends_at - m.starts_at)}</span>${m.notify ? '' : html`<span>Silent</span>`}</div>
+      <div><h3>${m.title}</h3><div class="meta"><span>${dt(m.starts_at)} → ${new Date(m.starts_at).toDateString() === new Date(m.ends_at).toDateString() ? new Date(m.ends_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : dt(m.ends_at)}</span><span>${dur(m.ends_at - m.starts_at)}</span>${m.notify ? '' : html`<span>Silent</span>`}</div>
         ${affected(m).length ? html`<div class="meta"><span>${ic('monitor')}${affected(m).join(', ')}</span></div>` : ''}
         ${live ? html`<div class="prog" role="progressbar" aria-valuenow="${Math.round(done)}" aria-valuemin="0" aria-valuemax="100" aria-label="Time passed"><i style="width:${done.toFixed(1)}%"></i></div>` : ''}</div>
       <div class="right">${m.state === 'scheduled' ? `Starts ${until(m.starts_at)}` : live ? `Ends ${until(m.ends_at)}` : `Ended ${ago(m.ends_at)}`}

@@ -20,10 +20,16 @@ for (const b of $$('[data-theme-switch]')) {
 }
 
 // ---- times as the visitor is used to
+const at = (t) => new Date(+t.dataset.ts), locale = root.lang === 'en' ? undefined : root.lang, HOUR = { hour: '2-digit', minute: '2-digit' };
 for (const t of $$('time[data-ts]')) {
-  const d = new Date(+t.dataset.ts), old = d.getFullYear() !== new Date().getFullYear();
-  t.textContent = d.toLocaleString(root.lang === 'en' ? undefined : root.lang, { month: 'short', day: 'numeric', year: old ? 'numeric' : undefined, hour: '2-digit', minute: '2-digit' });
+  // The year only matters for what is far away.
+  const d = at(t), far = Math.abs(d - Date.now()) > 180 * 864e5;
+  t.textContent = d.toLocaleString(locale, { month: 'short', day: 'numeric', year: far ? 'numeric' : undefined, ...HOUR });
   t.title = d.toString(); t.dateTime = d.toISOString();
+}
+for (const r of $$('.range')) {
+  const [from, to] = $$('time', r);
+  if (at(from).toDateString() === at(to).toDateString()) to.textContent = at(to).toLocaleTimeString(locale, HOUR);
 }
 
 // ---- the card for one day
@@ -38,7 +44,7 @@ const show = (bar) => {
   const head = el('div', `card-h st ${kind}`); head.append(icon(kind), el('b', '', state), el('span', '', date));
   card.replaceChildren(head);
   if (facts.length) { const p = el('p'); facts.forEach((f) => p.append(el('span', '', f))); card.append(p); }
-  const notes = [['m', 'maint'], ['i', 'pending']].flatMap(([k, ic]) => (bar.dataset[k] || '').split('\n').filter(Boolean).map((t) => [ic, t]));
+  const notes = [['d', 'down'], ['m', 'maint'], ['i', 'pending']].flatMap(([k, ic]) => (bar.dataset[k] || '').split('\n').filter(Boolean).map((t) => [ic, t]));
   if (notes.length) { const ul = el('ul'); for (const [ic, t] of notes) { const li = el('li', `st ${ic}`); li.append(icon(ic), el('span', '', t)); ul.append(li); } card.append(ul); }
   card.hidden = false;
   const b = bar.getBoundingClientRect(), c = card.getBoundingClientRect(), mid = b.left + b.width / 2;
@@ -46,7 +52,7 @@ const show = (bar) => {
   card.style.left = `${left}px`; card.style.top = `${above ? b.top - c.height - 12 : b.bottom + 12}px`;
   card.style.setProperty('--x', `${Math.max(14, Math.min(mid - left, c.width - 14))}px`); card.classList.toggle('below', !above);
 };
-for (const row of $$('.bars[tabindex]')) {
+for (const row of $$('.bars')) {
   row.addEventListener('pointermove', (e) => {
     // The gaps between the bars belong to the nearest one, so the card doesn't flicker.
     const list = row.children, first = $$('i', row).findIndex((i) => i.offsetWidth), r = row.getBoundingClientRect(), n = list.length - first;
@@ -64,6 +70,18 @@ for (const row of $$('.bars[tabindex]')) {
 }
 addEventListener('scroll', hide, { passive: true });
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.bars')) hide(); });
+
+// ---- groups
+// Opened and closed groups stay that way, also when the page loads again.
+const key = `nadi-groups:${location.pathname}`;
+let groups = {}; try { groups = JSON.parse(localStorage.getItem(key)) || {}; } catch { /* storage is blocked */ }
+for (const g of $$('.group')) {
+  const name = g.dataset.group;
+  if (name in groups) g.open = groups[name];
+  g.addEventListener('toggle', () => { hide(); if (groups[name] === g.open) return; groups[name] = g.open; try { localStorage.setItem(key, JSON.stringify(groups)); } catch { /* storage is blocked */ } });
+  // A tap on a day shows its card. The rest of the line opens the group.
+  $$('summary .bars', g).forEach((b) => b.addEventListener('click', (e) => { if (e.pointerType !== 'mouse') e.preventDefault(); }));
+}
 
 // ---- subscribe
 document.addEventListener('click', (e) => {

@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Status pages have a menu: **Status**, **Maintenance** and **Incident history** of the last 12 months
+- Open incidents show how far along they are, from **Investigating** to **Resolved**, and running maintenance how much
+  time is left
+- Planned maintenance says when it starts, such as "In 2 days", and how long it takes
+- Sections of a status page open and close. Those with several services start closed, summed up in one line
 - Visitors can switch a status page between light and dark. It follows their system until they do
 - Your own button on a status page, such as "Contact us"
 - Sections of a status page and groups of monitors say how many are down, such as "1 of 4 down"

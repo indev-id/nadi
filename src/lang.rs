@@ -55,6 +55,19 @@ impl Lang {
         }
     }
 
+    /// "In 2 days": rounded, for something that is still to come.
+    pub fn until(self, ms: i64) -> String {
+        let n = |unit: i64| (ms + unit / 2) / unit;
+        let (days, hours) = (n(86_400_000), n(3_600_000));
+        match () {
+            _ if hours >= 36 => self.f("In {} days", &[&days.to_string()]),
+            _ if hours >= 24 => self.t("In 1 day").into(),
+            _ if hours > 1 => self.f("In {} hours", &[&hours.to_string()]),
+            _ if ms >= 45 * 60_000 => self.t("In 1 hour").into(),
+            _ => self.f("In {} minutes", &[&n(60_000).max(2).to_string()]),
+        }
+    }
+
     pub fn percent(self, v: f64) -> String {
         // Only a perfect record is 100.
         let v = if v < 100.0 { v.min(99.99) } else { v };
@@ -204,14 +217,22 @@ const ID: &[(&str, &str)] = &[
     ("Switch between light and dark", "Ganti antara terang dan gelap"),
     ("Visitors can use this on the public page.", "Pengunjung bisa memakai ini di halaman publik."),
     ("Private page. Only signed-in members can see it.", "Halaman pribadi. Hanya anggota yang sudah masuk yang bisa melihatnya."),
-    ("Subscribe to updates", "Berlangganan info"),
     ("Updated {}", "Diperbarui {}"),
-    ("{} to {}", "{} sampai {}"),
     ("Planned maintenance", "Pemeliharaan terjadwal"),
     ("{} days ago", "{} hari lalu"),
     ("Today", "Hari ini"),
     ("{} uptime", "{} aktif"),
     ("Short outage", "Gangguan singkat"),
+    ("Happening now", "Sedang terjadi"),
+    ("Started {} ago", "Dimulai {} lalu"),
+    ("{} left", "{} lagi"),
+    ("{} left of {}", "{} lagi dari {}"),
+    ("to", "sampai"),
+    ("In {} days", "{} hari lagi"),
+    ("In 1 day", "1 hari lagi"),
+    ("In {} hours", "{} jam lagi"),
+    ("In 1 hour", "1 jam lagi"),
+    ("In {} minutes", "{} menit lagi"),
     ("Down for {}", "Terganggu selama {}"),
     ("{} of {} down", "{} dari {} terganggu"),
     ("{} of {} degraded", "{} dari {} menurun"),
@@ -331,6 +352,9 @@ mod tests {
         assert_eq!((Lang::Id.month(ts), Lang::En.month(ts)), ("Desember 2026".into(), "December 2026".into()));
         assert_eq!(Lang::Id.duration(3 * 3_600_000 + 4 * 60_000), "3 jam 4 menit");
         assert_eq!((Lang::Id.percent(99.998), Lang::En.percent(100.0)), ("99,99%".into(), "100.00%".into()));
+        let h = 3_600_000;
+        assert_eq!([48 * h - 1, 36 * h, 25 * h, 5 * h, 70 * 60_000, 10 * 60_000, 2 * 60_000].map(|ms| Lang::En.until(ms)), ["In 2 days", "In 2 days", "In 1 day", "In 5 hours", "In 1 hour", "In 10 minutes", "In 2 minutes"].map(String::from));
+        assert_eq!(Lang::Id.until(48 * h), "2 hari lagi");
         assert_eq!((Lang::Id.duration(2 * 3_600_000), Lang::En.duration(48 * 3_600_000)), ("2 jam".into(), "2d".into()));
         assert_eq!((Lang::Id.percent(99.95), Lang::En.percent(99.95)), ("99,95%".into(), "99.95%".into()));
         assert_eq!(Lang::of("", "id"), Lang::Id);

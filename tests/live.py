@@ -79,6 +79,8 @@ try:
     a('PUT','/api/settings',{'public_url':'https://status.acme.test'}); t=g(f'/status/acme/incidents/{i1}')[1]
     data=json.loads(re.search(r'ld\+json">(.*?)</script>',t).group(1)); ok('canonical and structured data',f'<link rel="canonical" href="https://status.acme.test/status/acme/incidents/{i1}">' in t and len(data['@graph'][1]['itemListElement'])==3,data)
     m=g('/sitemap.xml')[1]; ok('sitemap',f'https://status.acme.test/status/acme/incidents/{i1}</loc>' in m and f'incidents/{i2}<' not in m,m); ok('robots.txt','Sitemap: https://status.acme.test/sitemap.xml' in g('/robots.txt')[1])
+    group=lambda *ids:a('PUT',f'/api/pages/{pid}',{'title':'Acme','slug':'acme','monitors':[{'monitor_id':x,'section':'Shop & co'} for x in ids]}) and re.search(r'<details class="list group" data-group="Shop &amp; co"( open)?>',g('/status/acme')[1])
+    one,two=group(mid),group(mid,hid); ok('groups with several services start closed',one and one.group(1)==' open' and two and not two.group(1),(one,two)); put()
     put(show_incidents=False,is_public=True); ok('no history without incidents',g('/status/acme/incidents')[0]==404 and '/incidents"' not in g('/status/acme')[1])
     put(is_public=False); ok('private page is hidden everywhere',[g('/status/acme'+x)[0] for x in ('','/maintenance','/incidents',f'/incidents/{i1}')]==[404]*4 and '/acme' not in g('/sitemap.xml')[1])
     ok('its preview needs a sign-in',[n('GET',f'/preview/acme{x}')[0] for x in ('','/maintenance')]==[401]*2 and a('GET','/preview/acme/maintenance',raw=True)[0]==200)

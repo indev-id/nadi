@@ -24,8 +24,9 @@ Visitors see the names of the monitors, never their addresses or errors.
 | Link preview | Your logo | The picture that chat apps and social networks show with a link to the page. PNG or JPG, 1200 × 630 |
 | Footer | | A line of your own |
 
-A section with several monitors sums them up, such as "1 of 4 down". Point at a day, or tap it, to see how long it was
-down, and which maintenance and incidents there were. Visitors can switch between light and dark; until they do, the
+Sections open and close. One with several monitors starts closed and sums them up, such as "1 of 4 down", with one bar
+for each day of all its monitors together. Point at a day, or tap it, to see how long it was down, and which maintenance
+and incidents there were. Visitors can switch between light and dark; until they do, the
 page follows their system.
 
 To delete a page, open **⋯** in the list of status pages. Its subscribers are deleted with it. Monitors and incidents stay.
