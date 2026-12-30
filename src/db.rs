@@ -320,6 +320,11 @@ CREATE TABLE subscriber_outbox (
 CREATE INDEX subscriber_outbox_subscriber ON subscriber_outbox(subscriber_id);
 ALTER TABLE status_pages ADD COLUMN language TEXT NOT NULL DEFAULT '';
 "#,
+    // v8 — a button of your own on a status page, such as "Contact us".
+    r#"
+ALTER TABLE status_pages ADD COLUMN button_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE status_pages ADD COLUMN button_url TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

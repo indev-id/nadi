@@ -49,6 +49,8 @@ pub struct InPage {
     pub footer: String,
     pub accent: String,
     pub language: String,
+    pub button_text: String,
+    pub button_url: String,
     /// (monitor in the file, section)
     pub monitors: Vec<(String, String)>,
 }
@@ -263,6 +265,8 @@ fn nadi(v: &Value) -> File {
             footer: text(p, &["footer"]),
             accent: text(p, &["accent"]),
             language: Some(text(p, &["language"])).filter(|l| crate::lang::Lang::parse(l).is_some()).unwrap_or_default(),
+            button_text: text(p, &["button_text"]),
+            button_url: text(p, &["button_url"]),
             monitors: list(&p["monitors"]).map(|m| (text(m, &["monitor_id"]), text(m, &["section"]))).collect(),
         })
         .collect();

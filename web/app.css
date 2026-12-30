@@ -254,6 +254,7 @@ input[type=checkbox]:checked::after { content: ''; width: 8px; height: 4px; bord
 .ghost .table :is(th, td):first-child { padding-left: var(--gx); } .ghost .table td { padding-block: 14px; } .ghost .dgrp { align-items: center; } .ghost .irow { align-items: start; }
 .blank + .sec-h, .blank + .fs { margin-top: 0; } .fs-b .blank, .modal .blank, #subs .blank { margin-inline: 0; } .blank p { text-wrap: balance; } :is(.fs-b, .modal) .ghost .table :is(th, td):first-child { padding-left: 0; }
 .note { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--border-2); background: var(--surface); color: var(--text-2); }
+.note.warn { border-color: color-mix(in srgb, var(--pending) 40%, transparent); background: color-mix(in srgb, var(--pending) 8%, transparent); } .note.warn .i { color: var(--pending); } .note a { text-decoration: underline; text-underline-offset: 3px; } .page > .note { margin-bottom: 24px; } .page > .note:has(+ .note) { margin-bottom: 10px; }
 .note .i { margin-top: 2px; color: var(--text-3); } .note b { color: var(--text); } .note a:hover b { text-decoration: underline; }
 
 /* labels: ink on a neutral ground; a colored dot only when it says something about state */
@@ -297,7 +298,8 @@ a.chip:hover, button.chip:hover { color: var(--text); } button.chip { cursor: po
 .mgrp-h .tw .i { transition: transform .15s var(--ease); transform: rotate(90deg); } .shut .mgrp-h .tw .i { transform: none; }
 .mgrp-h .t { display: flex; align-items: baseline; gap: 10px; min-width: 0; } .mgrp-h .t b { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mgrp-h .t span { font-size: 13.5px; color: var(--text-2); white-space: nowrap; }
-.mgrp-h .t .down { color: var(--down); } .mgrp-h .t .pending { color: var(--pending); } .mgrp-h .t .maint { color: var(--maint); }
+.mgrp-h .t { align-items: center; flex-wrap: wrap; gap: 4px 8px; padding-block: 8px; } .mgrp-h .t b { max-width: 100%; } .mgrp-h .gstat { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px; border-radius: 7px; font-size: 13px; --c: var(--text-3); color: var(--text-2); background: color-mix(in srgb, var(--c) 13%, transparent); } .mgrp-h .gstat .i { width: 14px; height: 14px; }
+.mgrp-h .gstat.up { background: none; padding-left: 0; } .gstat.up .i { color: var(--up); } .mgrp-h .gstat.down { --c: var(--down); color: var(--down); } .mgrp-h .gstat.pending { --c: var(--pending); color: var(--pending); } .mgrp-h .gstat.maint { --c: var(--maint); color: var(--maint); }
 .squares { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; } .squares i { width: 9px; height: 9px; border-radius: 50%; background: var(--tick); }
 .squares i.down { background: var(--down); } .squares i.pending { background: var(--amber); } .squares i.maint { background: var(--maint); } .squares i.paused, .squares i.unknown { background: none; box-shadow: inset 0 0 0 1.5px var(--text-3); }
 .mrow { min-height: 58px; }
@@ -483,7 +485,7 @@ dialog.modal[open] { animation: pop .16s var(--ease); }
 .swatch { width: 28px; height: 28px; border-radius: 50%; border: 0; box-shadow: inset 0 0 0 1px rgba(128,128,128,.4); background: var(--sw); cursor: pointer; padding: 0; } .swatch.def { background: linear-gradient(135deg, #0C0C0C 50%, #fff 50%); }
 .swatch.on { outline: 2px solid var(--text); outline-offset: 2px; }
 .pick { display: flex; align-items: center; gap: 6px; } .pick input[type=color] { width: 36px; height: 36px; padding: 3px; border-radius: var(--r); border: 1px solid var(--border-2); background: var(--surface); cursor: pointer; } .pick input[type=text] { width: 104px; }
-.drops { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
+.drops { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
 .drop { display: flex; flex-direction: column; gap: 8px; min-width: 0; } .drop .lbl small { display: block; color: var(--text-3); font-size: 13px; }
 .drop .box { height: 92px; border-radius: var(--r); border: 1px dashed var(--border-2); display: grid; place-items: center; padding: 14px; background: #fff; color: #636363; font-size: 13px; text-align: center; overflow: hidden; } .drop .box.dark { background: #151515; color: #9C9C9C; } .drop .box.over { border: 1px solid var(--accent-text); } .drop .box img { max-width: 100%; max-height: 60px; }
 .brand-ed { display: flex; flex-direction: column; gap: 24px; }

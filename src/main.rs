@@ -208,6 +208,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
             .route("/status/{*rest}", get(to_public))
             .route("/s/{*rest}", get(to_public))
             .route("/badge/{*rest}", get(to_public))
+            .route("/robots.txt", get(|| async { "User-agent: *\nDisallow: /\n" }))
             .route("/brand/{id}", get(brand::serve))
             .route("/api/location/check", post(elsewhere::check_for_another))
     } else {

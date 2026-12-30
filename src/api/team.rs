@@ -36,6 +36,8 @@ pub async fn state(State(app): State<AppState>, MaybeUser(user): MaybeUser, head
         "version": env!("CARGO_PKG_VERSION"),
         "public_url": app.public_url(),
         "base_url": app.base_url(),
+        "public_named": app.public_name().is_some(),
+        "email_ready": user.is_some() && crate::notify::email::configured(&app.settings.read()),
         "split_listeners": app.cfg.public_listen.is_some(),
         "brand": crate::brand::dashboard_json(&app),
     }))))

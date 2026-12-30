@@ -51,10 +51,42 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<(), String> {
             return Err(format!("'{k}' must be an http(s) URL"));
         }
     }
+    mention(kind, s(cfg, "mention"))?;
     if kind == "webhook" {
         template::validate(s(cfg, "url"), &s(cfg, "method").to_uppercase(), s(cfg, "format"), s(cfg, "body"))?;
     }
     Ok(())
+}
+
+/// Whom to mention, as the service wants it written. People type "@here" and IDs separated by commas or spaces.
+fn mention(kind: &str, list: &str) -> Result<String, String> {
+    let words = list.split([',', ' ', '\n']).map(str::trim).filter(|w| !w.is_empty());
+    let id = |w: &str, first: &[char]| w.len() >= 7 && w.starts_with(first) && w.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    let digits = |w: &str| w.len() >= 5 && w.bytes().all(|b| b.is_ascii_digit());
+    let out: Vec<String> = words
+        .map(|w| {
+            // Already in the form of the service.
+            let done = w.starts_with('<') && w.ends_with('>');
+            Ok(match (kind, w.trim_start_matches('@')) {
+                ("slack" | "discord" | "google_chat", _) if done => w.to_string(),
+                ("slack", n @ ("channel" | "here" | "everyone")) => format!("<!{n}>"),
+                ("slack", n) if id(n, &['U', 'W']) => format!("<@{n}>"),
+                ("slack", n) if id(n, &['S']) => format!("<!subteam^{n}>"),
+                ("slack", _) => return Err(format!("Slack can't mention {w}. Use @channel, @here, or a member ID such as U012AB3CD")),
+                ("discord", n @ ("everyone" | "here")) => format!("@{n}"),
+                ("discord", n) if digits(n) => format!("<@{n}>"),
+                ("discord", n) if n.strip_prefix('&').is_some_and(digits) => format!("<@{n}>"),
+                ("discord", _) => return Err(format!("Discord can't mention {w}. Use @everyone, @here, a user ID, or & and a role ID")),
+                ("google_chat", "all") => "<users/all>".into(),
+                ("google_chat", n) if digits(n) => format!("<users/{n}>"),
+                ("google_chat", _) => return Err(format!("Google Chat can't mention {w}. Use @all or a user ID")),
+                ("telegram" | "mattermost" | "rocketchat", n) if !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || "_-.".contains(c)) => format!("@{n}"),
+                ("telegram" | "mattermost" | "rocketchat", _) => return Err(format!("{w} is not a username")),
+                _ => return Ok(String::new()),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(out.join(" ").trim().to_string())
 }
 
 /// Services refuse a whole message when one part is too long, so long texts are cut to what each of them takes.
@@ -114,9 +146,14 @@ pub async fn deliver(app: &AppState, ch: &Channel, a: &Alert, only: &[String]) -
 fn request(app: &AppState, ch: &Channel, a: &Alert) -> Result<Option<reqwest::RequestBuilder>, String> {
     let cfg = &ch.config;
     let link = a.url.clone().unwrap_or_else(|| app.base_url());
+    // Only for outages and critical incidents. Something odd that was stored long ago is sent as it is.
+    let mention = match a.severity.as_str() {
+        "critical" => mention(&ch.kind, s(cfg, "mention")).unwrap_or_else(|_| s(cfg, "mention").to_string()),
+        _ => String::new(),
+    };
+    let after = |text: String| if mention.is_empty() { text } else { format!("{mention} {text}") };
     Ok(Some(match ch.kind.as_str() {
         "slack" | "mattermost" | "rocketchat" => {
-            let mention = if a.severity == "critical" { s(cfg, "mention") } else { "" };
             let mut fields = vec![];
             if let Some(m) = &a.monitor {
                 fields.push(json!({ "title": "Monitor", "value": m["name"], "short": true }));
@@ -124,7 +161,7 @@ fn request(app: &AppState, ch: &Channel, a: &Alert) -> Result<Option<reqwest::Re
             }
             let body = json!({
                 "username": "nadi",
-                "text": format!("{} {}{}", a.emoji(), if mention.is_empty() { String::new() } else { format!("{mention} ") }, a.title),
+                "text": format!("{} {}", a.emoji(), after(a.title.clone())),
                 "attachments": [{
                     "color": a.color(),
                     "fallback": a.title,
@@ -145,7 +182,7 @@ fn request(app: &AppState, ch: &Channel, a: &Alert) -> Result<Option<reqwest::Re
                 fields.push(json!({ "name": "Monitor", "value": m["name"], "inline": true }));
                 fields.push(json!({ "name": "Target", "value": m["target"], "inline": true }));
             }
-            let body = json!({
+            let mut body = json!({
                 "username": "nadi",
                 "embeds": [{
                     "title": format!("{} {}", a.emoji(), a.title),
@@ -157,11 +194,18 @@ fn request(app: &AppState, ch: &Channel, a: &Alert) -> Result<Option<reqwest::Re
                     "footer": { "text": format!("nadi · {}", a.event) }
                 }]
             });
+            // Discord only notifies people who are mentioned outside of the embed.
+            if !mention.is_empty() {
+                body["content"] = mention.into();
+            }
             post_json(app, require(cfg, "webhook_url")?, &body, &[])
         }
         "telegram" => {
             let token = require(cfg, "bot_token")?;
-            let text = format!("{} <b>{}</b>\n{}\n\n<a href=\"{}\">Open in nadi</a>", a.emoji(), esc(&a.title), esc(&a.message), esc(&link));
+            let mut text = format!("{} <b>{}</b>\n{}\n\n<a href=\"{}\">Open in nadi</a>", a.emoji(), esc(&a.title), esc(&a.message), esc(&link));
+            if !mention.is_empty() {
+                text.push_str(&format!("\n{}", esc(&mention)));
+            }
             let body = json!({ "chat_id": require(cfg, "chat_id")?, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true });
             post_json(app, &format!("https://api.telegram.org/bot{token}/sendMessage"), &body, &[])
         }
@@ -197,7 +241,7 @@ fn request(app: &AppState, ch: &Channel, a: &Alert) -> Result<Option<reqwest::Re
             post_json(app, require(cfg, "webhook_url")?, &body, &[])
         }
         "google_chat" => {
-            let body = json!({ "text": format!("{} *{}*\n{}\n<{}|Open in nadi>", a.emoji(), a.title, a.message, link) });
+            let body = json!({ "text": after(format!("{} *{}*\n{}\n<{}|Open in nadi>", a.emoji(), a.title, a.message, link)) });
             post_json(app, require(cfg, "webhook_url")?, &body, &[])
         }
         "ntfy" => {
@@ -392,6 +436,19 @@ async fn accept(res: Result<reqwest::Response, reqwest::Error>) -> Result<reqwes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentions_are_written_for_each_service() {
+        let m = |kind: &str, list: &str| mention(kind, list).unwrap();
+        assert_eq!(m("slack", "@here, U012AB3CD S0614TZR7"), "<!here> <@U012AB3CD> <!subteam^S0614TZR7>");
+        assert_eq!(m("slack", "<!channel>"), "<!channel>", "how it was stored before");
+        assert_eq!(m("discord", "@everyone, 80351110224678912, &165511591545143296"), "@everyone <@80351110224678912> <@&165511591545143296>");
+        assert_eq!(m("google_chat", "@all"), "<users/all>");
+        assert_eq!(m("telegram", "budi_ops, @ann"), "@budi_ops @ann");
+        assert_eq!(m("mattermost", "@channel"), "@channel");
+        assert_eq!((m("slack", ""), m("email", "@here")), (String::new(), String::new()));
+        assert!(mention("slack", "@budi").is_err() && mention("discord", "budi").is_err());
+    }
 
     #[test]
     fn long_and_tricky_texts_are_made_to_fit() {

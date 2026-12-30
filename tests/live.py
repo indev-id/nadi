@@ -67,6 +67,23 @@ try:
     a('POST',f'/api/incidents/{i1}/updates',{'status':'resolved','body':'postmortem'}); ok('postmortem keeps the resolve time',a('GET',f'/api/incidents/{i1}')[1]['incident']['resolved_at']==ra)
     ok('page updates at once',json.loads(n('GET',f'{P}/api/public/status/acme',raw=True)[1])['incidents']==[])
     ok('unknown page',n('GET',f'{P}/status/nope')[0]==404)
+    # menu, own button, search engines
+    pid=pg[1]['id']; g=lambda u:n('GET',P+u,raw=True)[:2]; put=lambda **k:a('PUT',f'/api/pages/{pid}',{'title':'Acme','slug':'acme','monitors':[{'monitor_id':mid,'section':''}],**k})
+    f=int(time.time()*1000); work=a('POST','/api/maintenance',{'title':'New shelves','starts_at':f+90*86400000,'ends_at':f+90*86400000+3600000,'monitor_ids':[mid,hid]})[1]['id']
+    s,t=g('/status/acme/maintenance'); ok('maintenance page',s==200 and 'New shelves' in t and 'Upcoming' in t and 'hidden-db' not in t,t[-900:])
+    s,t=g('/status/acme/incidents'); ok('incident history',s==200 and 'Both' in t and 'Elsewhere' not in t and 'hidden-db' not in t and 'postmortem' in t,t[-900:])
+    ok('bad button refused',put(button_text='Go',button_url='javascript:alert(1)')[0]==400 and put(button_text='Go')[0]==400)
+    ok('own button',put(button_text='Contact us',button_url='help@acme.test')[0]==200 and 'href="mailto:help@acme.test">Contact us<' in g('/status/acme')[1])
+    put(); ok('a button that is left out stays','Contact us' in g('/status/acme')[1])
+    t=g('/status/acme')[1]; ok('no canonical while the address is unknown','rel="canonical"' not in t and 'name="description"' in t and 'index, follow' in t,t[:1200])
+    a('PUT','/api/settings',{'public_url':'https://status.acme.test'}); t=g(f'/status/acme/incidents/{i1}')[1]
+    data=json.loads(re.search(r'ld\+json">(.*?)</script>',t).group(1)); ok('canonical and structured data',f'<link rel="canonical" href="https://status.acme.test/status/acme/incidents/{i1}">' in t and len(data['@graph'][1]['itemListElement'])==3,data)
+    m=g('/sitemap.xml')[1]; ok('sitemap',f'https://status.acme.test/status/acme/incidents/{i1}</loc>' in m and f'incidents/{i2}<' not in m,m); ok('robots.txt','Sitemap: https://status.acme.test/sitemap.xml' in g('/robots.txt')[1])
+    put(show_incidents=False,is_public=True); ok('no history without incidents',g('/status/acme/incidents')[0]==404 and '/incidents"' not in g('/status/acme')[1])
+    put(is_public=False); ok('private page is hidden everywhere',[g('/status/acme'+x)[0] for x in ('','/maintenance','/incidents',f'/incidents/{i1}')]==[404]*4 and '/acme' not in g('/sitemap.xml')[1])
+    ok('its preview needs a sign-in',[n('GET',f'/preview/acme{x}')[0] for x in ('','/maintenance')]==[401]*2 and a('GET','/preview/acme/maintenance',raw=True)[0]==200)
+    put(is_public=True,show_incidents=True); a('DELETE',f'/api/maintenance/{work}')
+    x=a('POST','/api/pages',{'title':'Old','slug':'old','monitors':[]})[1]['id']; ok('page deleted',v('DELETE',f'/api/pages/{x}')[0]==403 and g('/status/old')[0]==200 and a('DELETE',f'/api/pages/{x}')[0]==200 and g('/status/old')[0]==404)
     # subscribe
     r=n('POST',f'{P}/status/acme/subscribe',{'kind':'webhook','webhook':'https://10.0.0.1/x'},form=True); ok('private webhook refused','Check that URL' in r[1])
     r=n('POST',f'{P}/status/acme/subscribe',{'kind':'webhook','webhook':'https://localhost./x'},form=True); ok('name that points inside refused',"didn't answer" in r[1] or 'answer' in r[1],r[1][-400:])

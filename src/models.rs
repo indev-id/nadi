@@ -409,12 +409,8 @@ impl Maintenance {
         Self::between(c, crate::util::now_ms(), i64::MIN, i64::MAX)
     }
 
-    /// Running now, or starting before `until`.
-    pub fn current(c: &Connection, now: i64, until: i64) -> Result<Vec<Maintenance>, AppError> {
-        Self::between(c, now, now, until)
-    }
-
-    fn between(c: &Connection, now: i64, after: i64, until: i64) -> Result<Vec<Maintenance>, AppError> {
+    /// Windows that end after `after` and start before `until`, the latest first.
+    pub fn between(c: &Connection, now: i64, after: i64, until: i64) -> Result<Vec<Maintenance>, AppError> {
         let mut st = c.prepare_cached(
             "SELECT id,title,description,starts_at,ends_at,notify,created_at FROM maintenances WHERE ends_at>? AND starts_at<? ORDER BY starts_at DESC",
         )?;
@@ -458,6 +454,9 @@ pub struct StatusPage {
     pub brand: crate::brand::Brand,
     /// "en" or "id". Empty follows the site.
     pub language: String,
+    /// An extra button at the top, such as "Contact us". Both are empty without one.
+    pub button_text: String,
+    pub button_url: String,
     pub monitors: Vec<PageMonitor>,
 }
 
@@ -468,7 +467,7 @@ pub struct PageMonitor {
     pub section: String,
 }
 
-pub const PAGE_COLS: &str = "id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,created_at,brand,language";
+pub const PAGE_COLS: &str = "id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,created_at,brand,language,button_text,button_url";
 
 impl StatusPage {
     pub fn from_row(r: &Row) -> rusqlite::Result<Self> {
@@ -484,6 +483,8 @@ impl StatusPage {
             created_at: r.get(8)?,
             brand: crate::brand::Brand::parse(&r.get::<_, String>(9)?),
             language: r.get(10)?,
+            button_text: r.get(11)?,
+            button_url: r.get(12)?,
             monitors: vec![],
         })
     }

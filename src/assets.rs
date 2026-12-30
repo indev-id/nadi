@@ -23,6 +23,7 @@ static ASSETS: &[(&str, &[u8], &str)] = assets! {
     "brand.js" => "text/javascript; charset=utf-8",
     "app.css" => "text/css; charset=utf-8",
     "public.css" => "text/css; charset=utf-8",
+    "public.js" => "text/javascript; charset=utf-8",
     "favicon.svg" => "image/svg+xml",
     "logo.svg" => "image/svg+xml",
     "logo-animated.svg" => "image/svg+xml",

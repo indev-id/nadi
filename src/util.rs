@@ -55,15 +55,14 @@ pub fn fmt_date(ts_ms: i64) -> String {
 
 pub fn fmt_duration(ms: i64) -> String {
     let s = ms.max(0) / 1000;
-    let (d, h, m) = (s / 86400, (s % 86400) / 3600, (s % 3600) / 60);
-    if d > 0 {
-        format!("{d}d {h}h")
-    } else if h > 0 {
-        format!("{h}h {m}m")
-    } else if m > 0 {
-        format!("{m}m")
-    } else {
-        format!("{s}s")
+    // Without a second part that is zero: "2h", not "2h 0m".
+    match (s / 86400, (s % 86400) / 3600, (s % 3600) / 60) {
+        (0, 0, 0) => format!("{s}s"),
+        (0, 0, m) => format!("{m}m"),
+        (0, h, 0) => format!("{h}h"),
+        (0, h, m) => format!("{h}h {m}m"),
+        (d, 0, _) => format!("{d}d"),
+        (d, h, _) => format!("{d}d {h}h"),
     }
 }
 

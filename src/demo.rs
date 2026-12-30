@@ -267,7 +267,7 @@ fn people(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
 
 fn channels(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
     let list: [(&str, &str, Value, bool, bool); 8] = [
-        ("#incidents", "slack", json!({ "webhook_url": "https://hooks.slack.test/services/T000/B000/demo", "mention": "<!here>" }), true, true),
+        ("#incidents", "slack", json!({ "webhook_url": "https://hooks.slack.test/services/T000/B000/demo", "mention": "@here" }), true, true),
         ("Triage pipeline", "webhook", json!({ "url": "https://triage.acme.test/hooks/nadi", "method": "POST", "secret": "demo-secret" }), true, true),
         ("On-call", "pagerduty", json!({ "routing_key": "R0DEMO" }), false, true),
         ("Ops mailbox", "email", json!({ "to": "ops@acme.test, cto@acme.test" }), false, true),
@@ -514,9 +514,15 @@ fn pages(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
     ];
     for (n, (slug, title, desc, public, subs, footer, brand, mons)) in list.into_iter().enumerate() {
         let id = n as i64 + 1;
+        let (text, url) = match slug {
+            "acme" => ("Contact us", "https://acme.test/contact"),
+            "lumen" => ("Call us", "tel:+62215550100"),
+            "kopi" => ("Hubungi kami", "mailto:halo@kopisenja.test"),
+            _ => ("", ""),
+        };
         c.execute(
-            "INSERT INTO status_pages(id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,language,created_at) VALUES(?,?,?,?,?,1,?,?,?,?,?)",
-            params![id, slug, title, desc, public, subs, footer, serde_json::to_string(&brand)?, if slug == "kopi" { "id" } else { "" }, now - 80 * DAY_MS],
+            "INSERT INTO status_pages(id,slug,title,description,is_public,show_incidents,allow_subscribe,footer,brand,language,button_text,button_url,created_at) VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?)",
+            params![id, slug, title, desc, public, subs, footer, serde_json::to_string(&brand)?, if slug == "kopi" { "id" } else { "" }, text, url, now - 80 * DAY_MS],
         )?;
         for (pos, (section, m)) in mons.iter().enumerate() {
             c.execute("INSERT INTO status_page_monitors(page_id,monitor_id,section,position) VALUES(?,?,?,?)", params![id, m, section, pos as i64])?;

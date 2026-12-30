@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Status pages have a menu: **Status**, **Maintenance** and **Incident history** of the last 12 months
+- Visitors can switch a status page between light and dark. It follows their system until they do
+- Your own button on a status page, such as "Contact us"
+- Sections of a status page and groups of monitors say how many are down, such as "1 of 4 down"
+- A clearer card for each day, with the state, the time down, maintenance and incidents
+- Status pages are ready for search engines and link previews: description, canonical address, structured data,
+  sitemap and a picture of your own
+- Delete a status page from the list, not only at the end of its form
+- nadi warns when visitors can't subscribe by email because there is no mail server, and when it doesn't know the
+  public address of your pages
+- **Mention on outages** offers names instead of codes, and works for Slack, Discord, Google Chat, Telegram, Mattermost
+  and Rocket.Chat
+
 ## 0.3.0
 
 - Hear about it when nadi itself stops: it calls an address of your choice every minute, and the service behind it
