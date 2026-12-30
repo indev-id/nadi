@@ -70,8 +70,10 @@ try:
     # menu, own button, search engines
     pid=pg[1]['id']; g=lambda u:n('GET',P+u,raw=True)[:2]; put=lambda **k:a('PUT',f'/api/pages/{pid}',{'title':'Acme','slug':'acme','monitors':[{'monitor_id':mid,'section':''}],**k})
     f=int(time.time()*1000); work=a('POST','/api/maintenance',{'title':'New shelves','starts_at':f+90*86400000,'ends_at':f+90*86400000+3600000,'monitor_ids':[mid,hid]})[1]['id']
-    s,t=g('/status/acme/maintenance'); ok('maintenance page',s==200 and 'New shelves' in t and 'Upcoming' in t and 'hidden-db' not in t,t[-900:])
-    s,t=g('/status/acme/incidents'); ok('incident history',s==200 and 'Both' in t and 'Elsewhere' not in t and 'hidden-db' not in t and 'postmortem' in t,t[-900:])
+    s,t=g('/status/acme/maintenance'); ok('later work is announced',s==200 and 'New shelves' not in t and '1 planned after this month' in t,t[-900:])
+    mon=time.strftime('%Y-%m',time.gmtime(f/1000+90*86400)); s,t=g('/status/acme/maintenance?month='+mon); ok('maintenance page',s==200 and 'New shelves' in t and 'rel="prev"' in t and 'rel="next"' not in t and 'hidden-db' not in t,t[-900:])
+    ok('odd months are harmless',[g('/status/acme/'+x)[0] for x in ('maintenance?month=1990-01','incidents?month=2199-12','incidents?month=x')]==[200]*3)
+    s,t=g('/status/acme/incidents'); ok('incident history',s==200 and 'Both' in t and '>Resolved</span>' in t and 'Elsewhere' not in t and 'hidden-db' not in t and 'postmortem' in t,t[-900:])
     ok('bad button refused',put(button_text='Go',button_url='javascript:alert(1)')[0]==400 and put(button_text='Go')[0]==400)
     ok('own button',put(button_text='Contact us',button_url='help@acme.test')[0]==200 and 'href="mailto:help@acme.test">Contact us<' in g('/status/acme')[1])
     put(); ok('a button that is left out stays','Contact us' in g('/status/acme')[1])
@@ -129,7 +131,7 @@ try:
     b0=rss(p); th=[threading.Thread(target=lambda i=i:C()('POST','/api/auth/login',{'email':f'n{i}@t.test','password':'x'})) for i in range(60)]; [t.start() for t in th]; t0=time.time(); urllib.request.urlopen(A+'/healthz',timeout=5); lat=time.time()-t0; pk=0
     while any(t.is_alive() for t in th): pk=max(pk,rss(p)); time.sleep(.05)
     ok('sign-in flood stays small',pk-b0<120 and lat<1,(pk-b0,lat))
-    ok('counts',set(a('GET','/api/counts')[1])=={'status','open_incidents'})
+    ok('counts',set(a('GET','/api/counts')[1])=={'status','open_incidents','down'})
     print('rss',rss(p),'MB')
 finally:
     p.send_signal(signal.SIGTERM); p.wait(20)

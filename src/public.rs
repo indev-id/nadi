@@ -20,6 +20,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use chrono::Datelike;
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
@@ -37,8 +38,8 @@ const LOGO: &str = include_str!("logo.svg");
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/status/{slug}", get(status_page))
-        .route("/status/{slug}/maintenance", get(|s, p, h| history(s, p, h, View::Maintenance)))
-        .route("/status/{slug}/incidents", get(|s, p, h| history(s, p, h, View::Incidents)))
+        .route("/status/{slug}/maintenance", get(|s, p, q, h| history(s, p, q, h, View::Maintenance)))
+        .route("/status/{slug}/incidents", get(|s, p, q, h| history(s, p, q, h, View::Incidents)))
         .route("/status/{slug}/incidents/{id}", get(public_incident))
         .route("/status/{slug}/subscribe", post(subscribe))
         .route("/subscribe/confirm/{token}", get(ask_confirm).post(confirm))
@@ -58,9 +59,9 @@ pub fn router() -> Router<AppState> {
 /// Admin-only preview of any page (including private ones).
 pub fn admin_router() -> Router<AppState> {
     Router::new()
-        .route("/preview/{slug}", get(|s, u, p| preview(s, u, p, View::Status)))
-        .route("/preview/{slug}/maintenance", get(|s, u, p| preview(s, u, p, View::Maintenance)))
-        .route("/preview/{slug}/incidents", get(|s, u, p| preview(s, u, p, View::Incidents)))
+        .route("/preview/{slug}", get(|s, u, p, q| preview(s, u, p, q, View::Status)))
+        .route("/preview/{slug}/maintenance", get(|s, u, p, q| preview(s, u, p, q, View::Maintenance)))
+        .route("/preview/{slug}/incidents", get(|s, u, p, q| preview(s, u, p, q, View::Incidents)))
         .route("/preview/{slug}/incidents/{id}", get(preview_incident))
 }
 
@@ -83,11 +84,14 @@ pub async fn public_home(State(app): State<AppState>) -> Response {
 /// Rendered status pages. A page is busiest during an outage, exactly when the server should not be kept busy by it.
 #[derive(Default)]
 pub struct PageCache {
-    ready: Mutex<HashMap<(String, View), Arc<Ready>>>,
+    ready: Mutex<HashMap<PageKey, Arc<Ready>>>,
     /// Goes up with every change, so a page that was being built during one is not kept.
     version: AtomicU64,
     building: tokio::sync::Mutex<()>,
 }
+
+/// Address, page and, if it is not the current one, the month.
+type PageKey = (String, View, Option<Month>);
 
 struct Ready {
     at: Instant,
@@ -128,13 +132,13 @@ impl PageCache {
         self.ready.lock().clear();
     }
 
-    fn get(&self, key: &(String, View)) -> Option<Arc<Ready>> {
+    fn get(&self, key: &PageKey) -> Option<Arc<Ready>> {
         self.ready.lock().get(key).filter(|r| r.at.elapsed() < Self::TTL).cloned()
     }
 }
 
-async fn ready(app: &AppState, slug: String, view: View) -> ApiResult<Arc<Ready>> {
-    let key = (slug.to_lowercase(), view);
+async fn ready(app: &AppState, slug: String, view: View, month: Option<Month>) -> ApiResult<Arc<Ready>> {
+    let key = (slug.to_lowercase(), view, month);
     if let Some(r) = app.pages.get(&key) {
         return Ok(r);
     }
@@ -153,7 +157,7 @@ async fn ready(app: &AppState, slug: String, view: View) -> ApiResult<Arc<Ready>
         };
         tokio::task::spawn_blocking(work).await.map_err(|e| AppError::Internal(e.to_string()))?
     } else {
-        let h = build_history(app, key.0.clone(), view, true).await?;
+        let h = build_history(app, key.0.clone(), view, month, true).await?;
         (Packed::new(render_history(&app2, &h, false).0), Packed::new(String::new()), true)
     };
     let r = Arc::new(Ready { at: Instant::now(), html, json, healthy });
@@ -182,6 +186,50 @@ impl View {
             View::Maintenance => "/maintenance",
             View::Incidents => "/incidents",
         }
+    }
+
+    /// The icon in the menu.
+    fn sign(self) -> String {
+        let d = match self {
+            View::Status => r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#,
+            View::Maintenance => r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>"#,
+            View::Incidents => r#"<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 4v4.4h4.4M12 7.5V12l3 2"/>"#,
+        };
+        format!(r#"<svg viewBox="0 0 24 24" aria-hidden="true">{d}</svg>"#)
+    }
+}
+
+/// A calendar month in UTC, counted from year 0, so the next one is always one more.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+struct Month(i32);
+
+impl Month {
+    fn of(ts: i64) -> Month {
+        chrono::DateTime::from_timestamp_millis(ts).map_or(Month(1970 * 12), |d| Month(d.year() * 12 + d.month0() as i32))
+    }
+
+    /// "2026-12", as addresses have it.
+    fn parse(s: &str) -> Option<Month> {
+        let (y, m) = s.split_once('-')?;
+        let (y, m): (i32, i32) = (y.parse().ok()?, m.parse().ok()?);
+        ((1970..=2200).contains(&y) && (1..=12).contains(&m)).then_some(Month(y * 12 + m - 1))
+    }
+
+    fn key(self) -> String {
+        format!("{}-{:02}", self.0.div_euclid(12), self.0.rem_euclid(12) + 1)
+    }
+
+    fn start(self) -> i64 {
+        let day = chrono::NaiveDate::from_ymd_opt(self.0.div_euclid(12), self.0.rem_euclid(12) as u32 + 1, 1);
+        day.map_or(0, |d| d.and_time(chrono::NaiveTime::MIN).and_utc().timestamp_millis())
+    }
+
+    fn next(self) -> Month {
+        Month(self.0 + 1)
+    }
+
+    fn prev(self) -> Month {
+        Month(self.0 - 1)
     }
 }
 
@@ -232,8 +280,6 @@ struct Day {
 }
 
 const DAYS: i64 = 90;
-/// How far back the maintenance and incident pages go.
-const HISTORY_MS: i64 = 365 * DAY_MS;
 
 /// Calls `f` for each of the last 90 days that a period touches, with the time it takes up on that day.
 fn each_day(from: i64, to: i64, today: i64, mut f: impl FnMut(usize, i64)) {
@@ -419,12 +465,21 @@ struct History {
     page: StatusPage,
     lang: Lang,
     view: View,
+    month: Month,
+    /// The months that can be opened: from the oldest entry to today, or to the last planned work.
+    first: Month,
+    last: Month,
+    /// The newest month before this one with an entry.
+    earlier: Option<Month>,
+    /// How many are planned after this month, and when the next one is.
+    later: Option<(usize, Month)>,
     /// Each with its newest update and the services of this page it concerns.
     incidents: Vec<(Incident, Option<Latest>, Vec<String>)>,
     maintenance: Vec<(Maintenance, Vec<String>)>,
 }
 
-async fn build_history(app: &AppState, slug: String, view: View, require_public: bool) -> ApiResult<History> {
+/// Everything that went on in one month, also when it began before or ended after it.
+async fn build_history(app: &AppState, slug: String, view: View, month: Option<Month>, require_public: bool) -> ApiResult<History> {
     let now = now_ms();
     let site = app.settings.read().language.clone();
     app.db
@@ -433,32 +488,54 @@ async fn build_history(app: &AppState, slug: String, view: View, require_public:
             if (require_public && !page.is_public) || (view == View::Incidents && !page.show_incidents) {
                 return Err(AppError::NotFound);
             }
-            let (mut incidents, mut maintenance) = (vec![], vec![]);
+            let lang = Lang::of(&page.language, &site);
+            let today = Month::of(now);
+            let mut h = History { page, lang, view, month: today, first: today, last: today, earlier: None, later: None, incidents: vec![], maintenance: vec![] };
             if view == View::Incidents {
+                let on = on_page("incidents.id");
+                let oldest: Option<i64> = c.query_row(&format!("SELECT MIN(created_at) FROM incidents WHERE {on}"), [h.page.id], |r| r.get(0))?;
+                h.first = oldest.map_or(today, Month::of).min(today);
+                h.month = month.unwrap_or(today).clamp(h.first, h.last);
+                let (from, to) = (h.month.start(), h.month.next().start());
                 let sql = format!(
-                    "SELECT {INCIDENT_COLS} FROM incidents WHERE {} AND (status!='resolved' OR created_at > ?2) ORDER BY created_at DESC, id DESC LIMIT 200",
-                    on_page("incidents.id")
+                    "SELECT {INCIDENT_COLS} FROM incidents WHERE {on} AND created_at < ?2 AND COALESCE(resolved_at, ?4) >= ?3 ORDER BY created_at DESC, id DESC LIMIT 200"
                 );
-                let list: Vec<Incident> = c.prepare(&sql)?.query_map((page.id, now - HISTORY_MS), Incident::from_row)?.collect::<Result<_, _>>()?;
+                let list: Vec<Incident> = c.prepare(&sql)?.query_map((h.page.id, to, from, now), Incident::from_row)?.collect::<Result<_, _>>()?;
                 for (i, u) in with_latest(c, list)? {
-                    let names = affected(c, i.id, Some(page.id))?;
-                    incidents.push((i, u, names));
+                    let names = affected(c, i.id, Some(h.page.id))?;
+                    h.incidents.push((i, u, names));
                 }
+                let before: Option<i64> = c.query_row(&format!("SELECT MAX(created_at) FROM incidents WHERE {on} AND created_at < ?2"), (h.page.id, from), |r| r.get(0))?;
+                h.earlier = before.map(Month::of);
             } else {
                 let names: HashMap<i64, String> = c
                     .prepare("SELECT m.id, m.name FROM monitors m JOIN status_page_monitors spm ON spm.monitor_id=m.id WHERE spm.page_id=?")?
-                    .query_map([page.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .query_map([h.page.id], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<Result<_, _>>()?;
-                for m in Maintenance::between(c, now, now - HISTORY_MS, i64::MAX)? {
+                let mut all = vec![];
+                for m in Maintenance::between(c, now, 0, i64::MAX)? {
                     let on: Vec<String> = m.monitor_ids.iter().filter_map(|id| names.get(id).cloned()).collect();
                     if !on.is_empty() {
-                        maintenance.push((m, on));
+                        all.push((m, on));
                     }
                 }
-                maintenance.truncate(200);
+                let starts = || all.iter().map(|(m, _)| m.starts_at);
+                h.first = starts().min().map_or(today, Month::of).min(today);
+                h.last = starts().max().map_or(today, Month::of).max(today);
+                h.month = month.unwrap_or(today).clamp(h.first, h.last);
+                let (from, to) = (h.month.start(), h.month.next().start());
+                h.earlier = starts().filter(|s| *s < from).max().map(Month::of);
+                h.later = starts().filter(|s| *s >= to).min().map(|s| (starts().filter(|s| *s >= to).count(), Month::of(s)));
+                all.retain(|(m, _)| m.starts_at < to && m.ends_at > from);
+                // What is running, then what comes next, and below that what was last.
+                all.sort_by_key(|(m, _)| match m.state {
+                    "in_progress" => (0, m.ends_at),
+                    "scheduled" => (1, m.starts_at),
+                    _ => (2, -m.starts_at),
+                });
+                h.maintenance = all;
             }
-            let lang = Lang::of(&page.language, &site);
-            Ok(History { page, lang, view, incidents, maintenance })
+            Ok(h)
         })
         .await
 }
@@ -498,7 +575,7 @@ impl JsonQuery {
 }
 
 async fn page_as_json(app: &AppState, slug: String, strict: bool, headers: &HeaderMap) -> Response {
-    let r = match ready(app, slug, View::Status).await {
+    let r = match ready(app, slug, View::Status, None).await {
         Ok(r) => r,
         Err(e) => return e.into_response(),
     };
@@ -534,26 +611,38 @@ async fn status_page(State(app): State<AppState>, Path(slug): Path<String>, Quer
     if let Some(s) = slug.strip_suffix(".json") {
         return page_as_json(&app, s.to_string(), q.strict(), &headers).await;
     }
-    show(&app, slug, View::Status, &headers).await
+    show(&app, slug, View::Status, None, &headers).await
 }
 
-async fn show(app: &AppState, slug: String, view: View, headers: &HeaderMap) -> Response {
-    match ready(app, slug, view).await {
+async fn show(app: &AppState, slug: String, view: View, month: Option<Month>, headers: &HeaderMap) -> Response {
+    match ready(app, slug, view, month).await {
         Ok(r) => r.html.respond(headers, StatusCode::OK, "text/html; charset=utf-8", "no-cache"),
         Err(AppError::NotFound) => not_found_page(app),
         Err(e) => e.into_response(),
     }
 }
 
-async fn history(State(app): State<AppState>, Path(slug): Path<String>, headers: HeaderMap, view: View) -> Response {
-    show(&app, slug, view, &headers).await
+#[derive(Deserialize)]
+struct MonthQuery {
+    month: Option<String>,
 }
 
-async fn preview(State(app): State<AppState>, _u: CurrentUser, Path(slug): Path<String>, view: View) -> Response {
+impl MonthQuery {
+    /// The month that was asked for. None is the current one.
+    fn get(&self) -> Option<Month> {
+        self.month.as_deref().and_then(Month::parse).filter(|m| *m != Month::of(now_ms()))
+    }
+}
+
+async fn history(State(app): State<AppState>, Path(slug): Path<String>, Query(q): Query<MonthQuery>, headers: HeaderMap, view: View) -> Response {
+    show(&app, slug, view, q.get(), &headers).await
+}
+
+async fn preview(State(app): State<AppState>, _u: CurrentUser, Path(slug): Path<String>, Query(q): Query<MonthQuery>, view: View) -> Response {
     let page = if view == View::Status {
         build(&app, slug, false).await.map(|d| render_status(&app, &d, true))
     } else {
-        build_history(&app, slug, view, false).await.map(|h| render_history(&app, &h, true))
+        build_history(&app, slug, view, q.get(), false).await.map(|h| render_history(&app, &h, true))
     };
     page.map(IntoResponse::into_response).unwrap_or_else(IntoResponse::into_response)
 }
@@ -789,7 +878,7 @@ impl<'a> Frame<'a> {
         let tabs: String = [(View::Status, lang.t("Status")), (View::Maintenance, lang.t("Maintenance")), (View::Incidents, lang.t("Incident history"))]
             .into_iter()
             .filter(|(v, _)| *v != View::Incidents || p.show_incidents)
-            .map(|(v, name)| format!(r#"<a href="{base}{}"{}>{name}</a>"#, v.path(), if v == at { r#" aria-current="page""# } else { "" }))
+            .map(|(v, name)| format!(r#"<a href="{base}{}"{}>{}{name}</a>"#, v.path(), if v == at { r#" aria-current="page""# } else { "" }, v.sign()))
             .collect();
         body.push_str(&format!(
             r#"<div class="wrap"><header class="top menu">{brand}<nav class="nav" aria-label="{menu}">{tabs}</nav><div class="acts">{theme}{own}{subscribe}</div></header><main>{content}</main>"#,
@@ -806,9 +895,9 @@ impl<'a> Frame<'a> {
     }
 }
 
-/// Logo and name for the top of a page. Without an uploaded logo the name stands alone.
+/// Logo and name for the top of a page. Without an uploaded logo it's the one of nadi.
 fn header_brand(brand: &Brand, name: &str, home: Option<&str>) -> String {
-    let logo = brand_logo(brand, "logo", name).unwrap_or_default();
+    let logo = brand_logo(brand, "logo", name).unwrap_or_else(|| LOGO.into());
     let name = if brand.logo_only && brand.has_logo() { String::new() } else { format!("<span>{}</span>", esc(name)) };
     match home {
         Some(home) => format!(r#"<a class="brand" href="{home}">{logo}{name}</a>"#),
@@ -824,11 +913,11 @@ fn brand_logo(brand: &Brand, class: &str, name: &str) -> Option<String> {
     Some(if light == dark { img(light, "") } else { img(light, " in-light") + &img(dark, " in-dark") })
 }
 
-/// Closes every public page. The nadi credit stays whatever branding is set.
+/// Closes every public page. The small nadi logo stays whatever branding is set.
 fn footer(extra: &str) -> String {
     format!(
-        r#"<footer class="foot">{extra}<a class="credit" href="https://github.com/indev-id/nadi" target="_blank" rel="noopener">© {} nadi</a></footer>"#,
-        chrono::Datelike::year(&chrono::Utc::now()),
+        r#"<footer class="foot">{extra}<a class="credit" href="https://github.com/indev-id/nadi" target="_blank" rel="noopener">© {} {LOGO}</a></footer>"#,
+        chrono::Utc::now().year(),
     )
 }
 
@@ -1106,22 +1195,56 @@ fn render_history(app: &AppState, h: &History, preview: bool) -> Html<String> {
     let lang = h.lang;
     let frame = Frame::new(app, &h.page, lang, preview);
     let (title, text) = match h.view {
-        View::Incidents => (lang.t("Incident history"), lang.t("Problems of the last 12 months, and what was done about them.")),
-        _ => (lang.t("Maintenance"), lang.t("Work that is running, planned or done in the last 12 months.")),
+        View::Incidents => (lang.t("Incident history"), lang.t("Problems we had, and what was done about them.")),
+        _ => (lang.t("Maintenance"), lang.t("Work that is running, planned or done.")),
     };
-    let mut body = format!(r#"<div class="page-h"><h1>{title}</h1><p>{text}</p></div>"#);
-    if h.view == View::Incidents { list_incidents(&frame, h, &mut body) } else { list_maintenance(lang, h, &mut body) }
-    let about = About {
-        title: format!("{title} · {}", frame.name()),
-        description: match h.view {
-            View::Incidents => lang.f("Incidents and outages of {} in the last 12 months: what happened, which services were affected and how long it took.", &[frame.subject()]),
-            _ => lang.f("Planned, running and completed maintenance of {}, with dates and affected services.", &[frame.subject()]),
-        },
-        path: h.view.path().into(),
-        dates: None,
-        parents: vec![],
+    let mut body = format!(r#"<div class="page-h"><h1>{title}</h1><p>{text}</p></div>{}"#, months(&frame, h));
+    if h.view == View::Incidents { list_incidents(&frame, h, &mut body) } else { list_maintenance(&frame, h, &mut body) }
+    let description = match h.view {
+        View::Incidents => lang.f("Incidents and outages of {}: what happened, which services were affected and how long it took.", &[frame.subject()]),
+        _ => lang.f("Planned, running and completed maintenance of {}, with dates and affected services.", &[frame.subject()]),
     };
+    let mut about = About { title: format!("{title} · {}", frame.name()), description, path: h.view.path().into(), dates: None, parents: vec![] };
+    // Every month is a page of its own for search engines. The current one has the plain address.
+    if h.month != Month::of(now_ms()) {
+        let month = lang.month(h.month.start());
+        about.parents.push((title.into(), about.path.clone()));
+        about.title = format!("{title}, {month} · {}", frame.name());
+        about.description = format!("{month}. {}", about.description);
+        about.path = month_path(h.view, h.month);
+    }
     frame.render(h.view, &about, &body, true)
+}
+
+/// Below the address of the status page. The current month goes without its name, so a link to it stays current.
+fn month_path(view: View, month: Month) -> String {
+    if month == Month::of(now_ms()) { view.path().into() } else { format!("{}?month={}", view.path(), month.key()) }
+}
+
+/// "< December 2026 >"
+fn months(f: &Frame, h: &History) -> String {
+    let step = |to: Month, rel: &str, d: &str| {
+        let arrow = format!(r#"<svg viewBox="0 0 20 20" aria-hidden="true"><path d="{d}"/></svg>"#);
+        if to < h.first || to > h.last {
+            return format!(r#"<span class="step">{arrow}</span>"#);
+        }
+        let (base, path, name) = (f.base(), month_path(h.view, to), h.lang.month(to.start()));
+        format!(r#"<a class="step" rel="{rel}" href="{base}{path}" aria-label="{name}" title="{name}">{arrow}</a>"#)
+    };
+    format!(
+        r#"<nav class="months" aria-label="{}">{}<h2>{}</h2>{}</nav>"#,
+        h.lang.t("Months"),
+        step(h.month.prev(), "prev", "m12 5-5 5 5 5"),
+        h.lang.month(h.month.start()),
+        step(h.month.next(), "next", "m8 5 5 5-5 5"),
+    )
+}
+
+/// Leads to the newest month before this one that has something to show.
+fn earlier(f: &Frame, h: &History) -> String {
+    h.earlier
+        .map(|m| format!(r#"<p><a class="btn" href="{}{}">{}</a></p>"#, f.base(), month_path(h.view, m), h.lang.f("Go to {}", &[&h.lang.month(m.start())])))
+        .unwrap_or_default()
 }
 
 fn affected_line(lang: Lang, names: &[String]) -> String {
@@ -1131,56 +1254,52 @@ fn affected_line(lang: Lang, names: &[String]) -> String {
 fn list_incidents(f: &Frame, h: &History, body: &mut String) {
     let lang = h.lang;
     if h.incidents.is_empty() {
-        body.push_str(&blank_rows(lang.t("No incidents"), lang.t("There were none in the last 12 months.")));
+        let text = lang.f("There were none in {}.", &[&lang.month(h.month.start())]);
+        return body.push_str(&blank_rows(lang.t("No incidents"), &(text + &earlier(f, h))));
     }
-    let mut month = String::new();
+    body.push_str(r#"<section class="list">"#);
     for (i, u, names) in &h.incidents {
-        let m = lang.month(i.created_at);
-        if m != month {
-            body.push_str(&format!(r#"{}<section class="list"><h2 class="sec">{m}</h2>"#, if month.is_empty() { "" } else { "</section>" }));
-            month = m;
-        }
-        let resolved = i.status == "resolved";
-        let when = match i.resolved_at {
-            Some(r) => lang.f("{}, resolved after {}", &[&time_tag(lang, i.created_at), &lang.duration(r - i.created_at)]),
-            None => lang.f("Started {}", &[&time_tag(lang, i.created_at)]),
+        let resolved = i.resolved_at.filter(|_| i.status == "resolved");
+        let when = match resolved {
+            Some(r) => format!("{}<span>{}</span>", range(lang, i.created_at, r), lang.duration(r - i.created_at)),
+            None => format!("<span>{}</span><span>{}</span>", time_tag(lang, i.created_at), lang.f("Started {} ago", &[&lang.duration(now_ms() - i.created_at)])),
         };
         body.push_str(&format!(
-            r#"<article class="row {sev}">{icon}<div><h3><a href="{base}/incidents/{id}">{title}</a></h3><p class="meta">{when}</p>{latest}{affected}</div><span class="tag{tone}">{state}</span></article>"#,
-            sev = esc(&i.severity),
-            icon = icon(if resolved { "up" } else if i.severity == "critical" { "down" } else { "pending" }),
+            r#"<article class="row">{icon}<div><h3><a href="{base}/incidents/{id}">{title}</a></h3><p class="facts">{when}<span>{severity}</span></p>{latest}{affected}</div>{tag}</article>"#,
+            icon = icon(if i.status == "resolved" { "up" } else if i.severity == "critical" { "down" } else { "pending" }),
             base = f.base(),
             id = i.id,
             title = esc(&i.title),
+            severity = esc(&word(lang, &i.severity)),
             latest = u.as_ref().map(|u| format!("<p>{}</p>", esc(&truncate(&markdown::plain(own(lang, &u.body)), 220)))).unwrap_or_default(),
             affected = affected_line(lang, names),
-            tone = if resolved { " plain" } else if i.severity == "critical" { " bad" } else { " warn" },
-            state = esc(&word(lang, if resolved { &i.severity } else { &i.status })),
+            tag = tag(if i.status == "resolved" { "ok" } else if i.severity == "critical" { "bad" } else { "warn" }, &word(lang, &i.status)),
         ));
     }
-    if !month.is_empty() {
-        body.push_str("</section>");
-    }
+    body.push_str("</section>");
 }
 
-fn list_maintenance(lang: Lang, h: &History, body: &mut String) {
+/// A state as a small colored badge.
+fn tag(kind: &str, text: &str) -> String {
+    format!(r#"<span class="tag {kind}">{}</span>"#, esc(text))
+}
+
+fn list_maintenance(f: &Frame, h: &History, body: &mut String) {
+    let lang = h.lang;
     if h.maintenance.is_empty() {
-        body.push_str(&blank_rows(lang.t("No maintenance"), lang.t("Nothing is planned, and there was none in the last 12 months.")));
-    }
-    for (state, title) in [("in_progress", lang.t("Running now")), ("scheduled", lang.t("Upcoming")), ("completed", lang.t("Completed"))] {
-        let mut list: Vec<_> = h.maintenance.iter().filter(|(m, _)| m.state == state).collect();
-        if list.is_empty() {
-            continue;
-        }
-        // What comes next is first, and below that what was last.
-        if state == "scheduled" {
-            list.reverse();
-        }
-        body.push_str(&format!(r#"<section class="list"><h2 class="sec">{title}</h2>"#));
-        for (m, names) in list {
+        let text = lang.f("Nothing was done or is planned in {}.", &[&lang.month(h.month.start())]);
+        // Planned work gets its own line below.
+        let link = if h.later.is_some() { String::new() } else { earlier(f, h) };
+        body.push_str(&blank_rows(lang.t("No maintenance"), &(text + &link)));
+    } else {
+        body.push_str(r#"<section class="list">"#);
+        for (m, names) in &h.maintenance {
             body.push_str(&work(lang, m, names, "h3"));
         }
         body.push_str("</section>");
+    }
+    if let Some((count, next)) = h.later.filter(|_| h.month >= Month::of(now_ms())) {
+        body.push_str(&format!(r#"<a class="more" href="{}{}">{} <span aria-hidden="true">→</span></a>"#, f.base(), month_path(h.view, next), lang.f("{} planned after this month", &[&count.to_string()])));
     }
 }
 
@@ -1193,9 +1312,9 @@ fn range(lang: Lang, from: i64, to: i64) -> String {
 fn work(lang: Lang, m: &Maintenance, names: &[String], level: &str) -> String {
     let now = now_ms();
     let (kind, tag) = match m.state {
-        "in_progress" => ("maint", format!(r#"<span class="tag maint">{}</span>"#, lang.f("{} left", &[&lang.duration(m.ends_at - now)]))),
-        "scheduled" => ("next", format!(r#"<span class="tag next">{}</span>"#, lang.until(m.starts_at - now))),
-        _ => ("up", String::new()),
+        "in_progress" => ("maint", tag("maint", &lang.f("{} left", &[&lang.duration(m.ends_at - now)]))),
+        "scheduled" => ("next", tag("next", &lang.until(m.starts_at - now))),
+        _ => ("up", tag("ok", lang.t("Completed"))),
     };
     let text = markdown::render(&m.description);
     format!(
@@ -1362,7 +1481,7 @@ async fn incident_page(app: &AppState, slug: String, id: i64, preview: bool) -> 
         dates: Some((i.created_at, i.updated_at)),
         parents: vec![(lang.t("Incident history").into(), "/incidents".into())],
     };
-    let back = format!("{}/incidents", frame.base());
+    let back = frame.base() + &month_path(View::Incidents, Month::of(i.created_at));
     frame.render(View::Incidents, &about, &incident_html(lang, &i, &ups, &names, Some(back)), false).into_response()
 }
 
@@ -1773,6 +1892,14 @@ async fn push(State(app): State<AppState>, Path(token): Path<String>, Query(q): 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn months_count_on() {
+        let dec = Month::parse("2026-12").unwrap();
+        assert_eq!((dec.next().key(), dec.prev().key()), ("2027-01".into(), "2026-11".into()));
+        assert_eq!((Month::of(dec.start()), Month::of(dec.start() - 1), Month::of(dec.next().start() - 1)), (dec, dec.prev(), dec));
+        assert!(["", "2026", "2026-13", "2026-0", "x-1", "99999-1"].iter().all(|s| Month::parse(s).is_none()));
+    }
 
     #[test]
     fn headlines_include_what_the_team_reported() {

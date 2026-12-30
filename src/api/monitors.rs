@@ -8,6 +8,7 @@ use crate::util::{day_of, now_ms, random_token, DAY_MS};
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -48,9 +49,27 @@ pub async fn list(State(app): State<AppState>, u: CurrentUser) -> ApiResult<Json
 
 /// Just what the menu needs, so an open tab doesn't have to load every monitor to show two numbers.
 pub async fn counts(State(app): State<AppState>, _u: CurrentUser) -> ApiResult<Json<Value>> {
-    let open: i64 = app.db.call(|c| Ok(c.query_row("SELECT COUNT(*) FROM incidents WHERE status!='resolved'", [], |r| r.get(0))?)).await?;
-    let status: HashMap<i64, i8> = app.live.read().iter().map(|(id, l)| (*id, l.status)).collect();
-    Ok(Json(json!({ "status": status, "open_incidents": open })))
+    let (status, mut down): (HashMap<i64, i8>, Vec<(i64, i64)>) = {
+        let live = app.live.read();
+        (live.iter().map(|(id, l)| (*id, l.status)).collect(), live.iter().filter(|(_, l)| l.status == 0).map(|(id, l)| (l.since, *id)).collect())
+    };
+    // The newest problem first.
+    down.sort_unstable_by(|a, b| b.cmp(a));
+    let (open, down) = app
+        .db
+        .call(move |c| {
+            let open: i64 = c.query_row("SELECT COUNT(*) FROM incidents WHERE status!='resolved'", [], |r| r.get(0))?;
+            let mut st = c.prepare_cached("SELECT name FROM monitors WHERE id=?")?;
+            let mut list = vec![];
+            for (since, id) in down {
+                if let Some(name) = st.query_row([id], |r| r.get::<_, String>(0)).optional()? {
+                    list.push(json!({ "id": id, "name": name, "since": since }));
+                }
+            }
+            Ok((open, list))
+        })
+        .await?;
+    Ok(Json(json!({ "status": status, "open_incidents": open, "down": down })))
 }
 
 /// 24h aggregates: (ok checks, failed checks, avg latency, min, max).

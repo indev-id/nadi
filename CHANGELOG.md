@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Status pages have a menu: **Status**, **Maintenance** and **Incident history** of the last 12 months
+- A red bar stays at the top of the dashboard while a monitor is down, and the menu counts problems in badges
+- Status pages have a menu: **Status**, **Maintenance** and **Incident history**. The last two go month by month
+- Status pages without a logo show the one of nadi
 - Open incidents show how far along they are, from **Investigating** to **Resolved**, and running maintenance how much
   time is left
 - Planned maintenance says when it starts, such as "In 2 days", and how long it takes

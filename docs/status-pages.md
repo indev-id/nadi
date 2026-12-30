@@ -1,8 +1,8 @@
 # Status pages
 
-A public page with the services you choose and their last 90 days. Two more pages in its menu list all maintenance
-and the incident history of the last 12 months. Make as many as you need: one for customers, one for partners, one
-for each product.
+A public page with the services you choose and their last 90 days. Two more pages in its menu list maintenance and
+the incident history, month by month (in UTC) back to the first one. Make as many as you need: one for customers, one
+for partners, one for each product.
 
 <p align="center">
   <img src="../assets/status-pages.png" alt="Three status pages with different logos and colors." width="820">
@@ -19,7 +19,7 @@ Visitors see the names of the monitors, never their addresses or errors.
 | Show incidents | On | The public ones |
 | Let visitors subscribe | On | By email or webhook. Without a [mail server](#subscribers) only by webhook, and nadi warns you about it |
 | Button | | Your own button at the top, such as "Contact us". It opens a web address, an email address or a phone number (`tel:`) |
-| Logo and color | Yours | From **Settings → Branding**, or its own |
+| Logo and color | Yours | From **Settings → Branding**, or its own. Without one, the nadi logo |
 | Language | Same as the others | English or Bahasa Indonesia, for the page and the emails to its subscribers. Set it for all pages under **Settings → General**. Your own text is not translated, and the JSON stays in English |
 | Link preview | Your logo | The picture that chat apps and social networks show with a link to the page. PNG or JPG, 1200 × 630 |
 | Footer | | A line of your own |

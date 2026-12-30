@@ -392,7 +392,7 @@ fn monitor(c: &Connection, id: i64, m: &Mon, now: i64, rng: &mut StdRng) -> Resu
 }
 
 fn maintenance(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
-    let list: [(&str, &str, i64, i64, &[i64]); 12] = [
+    let list: [(&str, &str, i64, i64, &[i64]); 13] = [
         ("Redis 8 upgrade", "Rolling the cache cluster to **Redis 8**. Pages may load slightly slower until caches warm up.", -30, 90, &[7]),
         ("Booking engine migration", "We're moving bookings to new hardware. **New bookings are paused** until we're done. Existing tickets stay valid.", -12, 108, &[22]),
         ("Website CDN switch", "No downtime expected. DNS changes may take a few minutes to reach you.", 2 * DAY, 2 * DAY + 60, &[1, 10]),
@@ -404,6 +404,7 @@ fn maintenance(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {
         ("Load balancer upgrade", "Moved to the new load balancers without downtime.", -6 * DAY - 180, -6 * DAY - 120, &[1, 2]),
         ("Customer export migration", "Exports moved to a read replica.", -13 * DAY, -13 * DAY + 150, &[15]),
         ("PostgreSQL 17 upgrade", "Minor version upgrade with one short failover.", -34 * DAY, -34 * DAY + 90, &[6]),
+        ("Website server move", "Moved to larger servers. Pages were read-only for a few minutes.", -52 * DAY, -52 * DAY + 75, &[1, 3]),
         ("Pembaruan sistem kasir", "Pemesanan online **ditutup sementara**. Semua gerai tetap buka seperti biasa.", 3 * DAY, 3 * DAY + 90, &[24, 25]),
     ];
     for (i, (title, desc, start, end, mons)) in list.into_iter().enumerate() {
@@ -454,6 +455,9 @@ const INCIDENTS: &[Inc] = &[
     Inc { title: "Order queue is down", severity: "major", visibility: "internal", auto: true, acked: false, start: 26, monitors: &[28], tags: &["queue"], body: "nadi detected that **Order queue** stopped responding.\n\n> queues.orders.waiting is 1840 (expected at most 500)", updates: &[(0, "investigating", "Monitor failed: queues.orders.waiting is 1840 (expected at most 500)")] },
     Inc { title: "Summer campaign is down", severity: "major", visibility: "internal", auto: true, acked: true, start: 2 * DAY, monitors: &[31], tags: &["domain"], body: "nadi detected that **Summer campaign** stopped responding.\n\n> The domain name expired", updates: &[(0, "investigating", "Monitor failed: The domain name expired")] },
     Inc { title: "Old mail server is down", severity: "major", visibility: "internal", auto: true, acked: true, start: DAY, monitors: &[34], tags: &["email"], body: "nadi detected that **Old mail server** stopped responding.\n\n> The SSL certificate of mail-old.acme.test expired", updates: &[(0, "investigating", "Monitor failed: The SSL certificate of mail-old.acme.test expired")] },
+    // Older ones, with a quiet month in between, to page through on the status page.
+    Inc { title: "Image previews missing on the website", severity: "minor", visibility: "public", auto: false, acked: true, start: 46 * DAY, monitors: &[1], tags: &["network"], body: "Product pages loaded without their pictures.", updates: &[(6, "investigating", "Pictures don't load on product pages."), (55, "resolved", "The pictures are back. A cache rule was wrong.")] },
+    Inc { title: "Search returned no results", severity: "major", visibility: "public", auto: false, acked: true, start: 108 * DAY, monitors: &[5], tags: &["deploy"], body: "The search index was empty after a release. We restored it from the last copy.", updates: &[(4, "investigating", "Every search comes back empty."), (17, "identified", "The index is empty. We're restoring it."), (62, "resolved", "Search finds everything again.")] },
 ];
 
 fn incidents(c: &Connection, now: i64) -> Result<(), crate::error::AppError> {

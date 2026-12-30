@@ -170,7 +170,7 @@ function startEvents() {
     const d = JSON.parse(e.data);
     lastSeen = Date.now();
     if (d.type === 'resync') return resync();
-    if (d.type === 'beat') { S.status.set(d.id, d.s); paintCounts(); }
+    if (d.type === 'beat') { if ((S.status.get(d.id) === 0) !== (d.s === 0)) refreshCounts(); S.status.set(d.id, d.s); paintCounts(); }
     if (d.type === 'monitor' || d.type === 'incident') refreshCounts();
     S.bus.dispatchEvent(new CustomEvent(d.type, { detail: d }));
   };
@@ -235,7 +235,7 @@ function keepFresh(root, reload, { on: types = {}, gap = 700, every = 0 } = {}) 
 async function loadCounts() {
   const c = await api('/counts');
   S.status = new Map(Object.entries(c.status).map(([id, s]) => [+id, s]));
-  S.openIncidents = c.open_incidents;
+  S.openIncidents = c.open_incidents; S.down = c.down;
   paintCounts();
 }
 const refreshCounts = throttle(async () => { if (S.auth?.user && !S.expired) await loadCounts().catch(() => {}); }, 300);
@@ -243,8 +243,23 @@ function paintCounts() {
   const down = [...S.status.values()].filter((s) => s === 0).length;
   const put = (sel, n, what) => { const el = $(sel); if (el) { el.textContent = n || ''; el.hidden = !n; el.title = `${n} ${what}`; } };
   put('#nav-monitors .count', down, 'down'); put('#nav-incidents .count', S.openIncidents, 'open');
-  setTitle(down);
+  setTitle(down); paintDown();
 }
+/** Fixed to the top of every page while a monitor is down. It leaves by itself after the last recovery. */
+function paintDown() {
+  const view = $('#view'), list = (S.down || []).filter((m) => (S.status.get(m.id) ?? 0) === 0);
+  let el = $('#down');
+  if (!view) return;
+  if (!list.length) return el?.remove();
+  if (!el) { el = document.createElement('div'); el.id = 'down'; el.setAttribute('role', 'status'); view.before(el); }
+  const [m] = list, more = list.length - 3;
+  // The time is only for the eye: a screen reader would read the whole line again every minute.
+  const text = String(list.length === 1
+    ? html`<a href="/monitors/${m.id}">${ic('alert')}<b>${m.name} is down</b><span aria-hidden="true">for ${dur(Date.now() - m.since)}</span><em>View monitor${ic('chevron')}</em></a>`
+    : html`<a href="/monitors?state=down">${ic('alert')}<b>${list.length} monitors are down</b><span>${list.slice(0, 3).map((x) => x.name).join(', ')}${more > 0 ? ` and ${more} more` : ''}</span><em>View all${ic('chevron')}</em></a>`);
+  if (el.dataset.text !== text) { el.dataset.text = text; el.innerHTML = text; }
+}
+setInterval(paintDown, 30000);
 
 // ------------------------------------------------------------------ shell
 const hasOwnName = () => S.auth.site_name && S.auth.site_name !== 'nadi';
