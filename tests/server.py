@@ -88,7 +88,7 @@ class C:
         try: return r.status,json.loads(t)
         except ValueError: return r.status,t
 def start():
-    p=subprocess.Popen([BIN,'--data',D,'--listen',f'127.0.0.1:{N}','--public-listen',f'127.0.0.1:{N+1}','--dev-assets',os.getcwd()+'/web'],stdout=open(D+'.log','a'),stderr=subprocess.STDOUT)
+    p=subprocess.Popen([BIN,'--data',D,'--listen',f'127.0.0.1:{N}','--public-listen',f'127.0.0.1:{N+1}'],stdout=open(D+'.log','a'),stderr=subprocess.STDOUT)
     for _ in range(100):
         try: urllib.request.urlopen(A+'/healthz',timeout=1); return p
         except OSError: time.sleep(.05)

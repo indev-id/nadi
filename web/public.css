@@ -48,7 +48,8 @@ h1, h2, h3 { text-wrap: balance; font-weight: 500; } b, strong { font-weight: 50
 .nav a:focus-visible { outline-offset: -3px; } .nav svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .theme { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--text-2); cursor: pointer; } .theme:hover { background: var(--surface-2); color: var(--text); }
 .theme svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-/* It shows what a click brings. */
+/* It needs JavaScript, and shows what a click brings. */
+:root:not(.js) .theme { display: none; }
 .theme .sun { display: none; } :root[data-theme=dark] .theme .sun { display: block; } :root[data-theme=dark] .theme .moon { display: none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .theme .sun { display: block; } :root:not([data-theme=light]) .theme .moon { display: none; } }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 16px; letter-spacing: -.012em; margin-right: auto; }

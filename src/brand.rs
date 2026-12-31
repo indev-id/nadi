@@ -96,7 +96,7 @@ impl Brand {
     pub fn icon_url(&self) -> String {
         let id = if !self.icon.is_empty() { &self.icon } else { self.logos().map(|l| l.0).unwrap_or("") };
         if id.is_empty() {
-            "/assets/favicon.svg".into()
+            crate::assets::address("favicon.svg")
         } else {
             format!("/brand/{id}")
         }

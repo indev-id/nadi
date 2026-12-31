@@ -63,6 +63,12 @@ try:
     s,js,_=n('GET',f'{P}/api/public/status/acme?strict=1',raw=True); ok('open incident shows, strict is 503',s==503 and json.loads(js)['status']['indicator']=='degraded' and 'Ann' not in js,js[:300])
     ok('strict=0 is not strict',n('GET',f'{P}/api/public/status/acme?strict=0')[0]==200)
     s,b,hh=n('GET',f'{P}/status/acme',h={'accept-encoding':'gzip'},raw=True); ok('gzip',hh.get('content-encoding')=='gzip',dict(hh))
+    # what browsers may keep
+    css,js=(re.search(r'/assets/public\.'+x+r'\?v=\w+',t1).group(0) for x in ('css','js')); cc=lambda u,h={}:(lambda r:(r[0],r[2].get('cache-control')))(n('GET',P+u,h=h,raw=True))
+    keep=(200,'public, max-age=31536000, immutable'); ask=(200,'public, max-age=0, must-revalidate')
+    ok('files with their fingerprint are kept',cc(css)==keep and cc(js)==keep,(cc(css),cc(js)))
+    ok('any other version is not',cc('/assets/public.css')==ask and cc('/assets/public.css?v=0')==ask and cc('/assets/public.css?v=')==ask,cc('/assets/public.css?v=0'))
+    ok('pages are kept for a moment, by the visitor only',[cc('/status/acme'+x)[1] for x in ('','/maintenance','/incidents',f'/incidents/{i1}')]==['private, max-age=5']*4 and n('GET',f'{P}/status/nope',raw=True)[2].get('cache-control') is None)
     a('POST',f'/api/incidents/{i1}/updates',{'status':'resolved','body':'done'}); ra=a('GET',f'/api/incidents/{i1}')[1]['incident']['resolved_at']; time.sleep(.02)
     a('POST',f'/api/incidents/{i1}/updates',{'status':'resolved','body':'postmortem'}); ok('postmortem keeps the resolve time',a('GET',f'/api/incidents/{i1}')[1]['incident']['resolved_at']==ra)
     ok('page updates at once',json.loads(n('GET',f'{P}/api/public/status/acme',raw=True)[1])['incidents']==[])
