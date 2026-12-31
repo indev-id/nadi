@@ -10,7 +10,7 @@ internal, so only your team sees them. You can turn this off under **Settings â†
 **You write one** with **Report incident**, when there is something to say:
 
 <p align="center">
-  <img src="../assets/incident.gif" alt="An incident is written, appears on the status page, and is resolved with an update." width="820">
+  <img src="../assets/incident.gif" alt="An incident is written, appears on the status page with its full report one click away, and is resolved with an update." width="820">
 </p>
 
 | Field | |
