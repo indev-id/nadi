@@ -19,7 +19,7 @@
 the moment something breaks, and keeps your users informed on a status page.
 
 <p align="center">
-  <img src="assets/how-it-works.gif" alt="nadi in five steps. 1: seven monitors are up. 2: Checkout turns red. 3: Slack shows 'Checkout is down, HTTP 503'. 4: the public status page says 'Partial outage: 1 of 6 services down'. 5: Checkout is back up, and Slack says it recovered after 19 seconds." width="820">
+  <img src="assets/how-it-works.gif" alt="nadi in five steps. 1: seven monitors are up. 2: Checkout turns red. 3: Slack shows 'Checkout is down, HTTP 503'. 4: the public status page says 'Partial outage: 1 of 6 services down'. 5: Checkout is back up, and Slack says it recovered after 20 seconds." width="820">
 </p>
 
 <p align="center"><sub>The real app during a real outage of a test server. The waiting is cut, and the Slack message is drawn with its real text.</sub></p>
@@ -132,7 +132,7 @@ What needs you comes first, and everything that is fine stays quiet.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="assets/dashboard-light.png">
-    <img src="assets/dashboard-dark.png" alt="The dashboard: 4 monitors are down and 2 degraded. Below: uptime, response time, what needs attention and the open incidents." width="820">
+    <img src="assets/dashboard-dark.png" alt="The dashboard: 7 monitors are down and 3 degraded, with a red bar at the top. Below: uptime, response time, what needs attention and the open incidents." width="820">
   </picture>
 </p>
 
@@ -149,7 +149,7 @@ nobody is alerted while it runs.
 As many as you want, each with its own logo and color, in light and dark.
 
 <p align="center">
-  <img src="assets/status-pages.png" alt="Three status pages with different logos and colors: Aurora Cloud, all systems operational. Kopi Senja, working on an incident. Harbor Lines, under maintenance." width="820">
+  <img src="assets/status-pages.png" alt="Three status pages with different logos and colors: Aurora Cloud, all systems operational. Kopi Senja, in Indonesian, working on an incident. Harbor Lines, under maintenance." width="820">
 </p>
 
 Every page is also [JSON](docs/status-pages.md#json), so others can monitor you. Single monitors and
