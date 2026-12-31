@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - Status pages open faster, most of all when the server is far away: the browser keeps their style and script instead of
   asking for them on every page, and loads a page while the mouse is still on its link
