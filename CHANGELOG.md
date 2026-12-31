@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Status pages open faster, most of all when the server is far away: the browser keeps their style and script instead of
+  asking for them on every page, and loads a page while the mouse is still on its link
+- The switch between light and dark no longer appears a moment after the rest of a status page
+
 ## 0.4.0
 
 - A red bar stays at the top of the dashboard while a monitor is down, and the menu counts problems in badges

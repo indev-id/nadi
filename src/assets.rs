@@ -1,7 +1,7 @@
 //! Static assets compiled into the binary (override with `--dev-assets web` while hacking on the UI).
 
 use crate::app::AppState;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use std::collections::HashMap;
@@ -60,6 +60,15 @@ fn etags() -> &'static HashMap<&'static str, String> {
     })
 }
 
+/// The address of a file with its fingerprint in it. Browsers keep it until the file changes, and don't ask again.
+pub fn address(path: &str) -> String {
+    format!("/assets/{path}?v={}", fingerprint(path))
+}
+
+fn fingerprint(path: &str) -> &'static str {
+    etags().get(path).map(|e| e.trim_matches('"')).unwrap_or_default()
+}
+
 fn mime_for(path: &str) -> &'static str {
     ASSETS.iter().find(|a| a.0 == path).map(|a| a.2).unwrap_or(match path.rsplit('.').next() {
         Some("js") => "text/javascript; charset=utf-8",
@@ -72,7 +81,7 @@ fn mime_for(path: &str) -> &'static str {
     })
 }
 
-pub async fn get_asset(app: &AppState, path: &str, headers: &HeaderMap) -> Response {
+async fn get_asset(app: &AppState, path: &str, version: Option<&str>, headers: &HeaderMap) -> Response {
     if !ASSETS.iter().any(|a| a.0 == path) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -84,15 +93,22 @@ pub async fn get_asset(app: &AppState, path: &str, headers: &HeaderMap) -> Respo
     }
     let Some((_, bytes, mime)) = ASSETS.iter().find(|a| a.0 == path) else { return StatusCode::NOT_FOUND.into_response() };
     let etag = etags().get(path).cloned().unwrap_or_default();
+    // Only for the version it has: while nadi is upgraded, someone may ask the old one for a file of the new one.
+    let fixed = path.starts_with("fonts/") || version == Some(fingerprint(path));
+    let cache = if fixed { "public, max-age=31536000, immutable" } else { "public, max-age=0, must-revalidate" };
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
-        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag.as_str()), (header::CACHE_CONTROL, cache)]).into_response();
     }
-    let cache = if path.starts_with("fonts/") { "public, max-age=31536000, immutable" } else { "public, max-age=0, must-revalidate" };
     ([(header::CONTENT_TYPE, *mime), (header::CACHE_CONTROL, cache), (header::ETAG, etag.as_str())], *bytes).into_response()
 }
 
-pub async fn serve(State(app): State<AppState>, Path(path): Path<String>, headers: HeaderMap) -> Response {
-    get_asset(&app, &path, &headers).await
+#[derive(serde::Deserialize)]
+pub struct Version {
+    v: Option<String>,
+}
+
+pub async fn serve(State(app): State<AppState>, Path(path): Path<String>, Query(q): Query<Version>, headers: HeaderMap) -> Response {
+    get_asset(&app, &path, q.v.as_deref(), &headers).await
 }
 
 /// The dashboard is a single page: every non-API GET on the admin listener returns the shell.

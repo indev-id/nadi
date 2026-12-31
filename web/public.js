@@ -1,4 +1,4 @@
-/* Status pages work without this file. It adds the theme switch, cards on hover, local times and the dialog. */
+/* Status pages work without this file. It makes the theme switch work and adds cards on hover, local times and the dialog. */
 const root = document.documentElement, $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
 const icon = (kind) => {
@@ -11,7 +11,6 @@ const icon = (kind) => {
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const isDark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : dark.matches);
 for (const b of $$('[data-theme-switch]')) {
-  b.hidden = false;
   b.addEventListener('click', () => {
     const next = isDark() ? 'light' : 'dark', own = next !== (dark.matches ? 'dark' : 'light');
     if (own) root.dataset.theme = next; else delete root.dataset.theme;
@@ -70,6 +69,20 @@ for (const row of $$('.bars')) {
 }
 addEventListener('scroll', hide, { passive: true });
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.bars')) hide(); });
+
+// ---- the next page
+// It is loaded while the mouse rests on its link or a finger touches it. The browser keeps it for a few seconds, so the
+// click finds it ready, also when the server is far away.
+const mine = location.pathname.match(/^\/status\/[^/]+/)?.[0], asked = {};
+const ahead = (a) => {
+  if (!mine || navigator.connection?.saveData || a.origin !== location.origin || a.href === location.href || Date.now() - (asked[a.href] || 0) < 5000) return;
+  if (a.pathname !== mine && !a.pathname.startsWith(`${mine}/`)) return;
+  asked[a.href] = Date.now();
+  fetch(a.href).then((r) => r.text()).catch(() => { delete asked[a.href]; });
+};
+let resting;
+document.addEventListener('pointerover', (e) => { const a = e.target.closest('a[href]'); clearTimeout(resting); if (a && e.pointerType === 'mouse') resting = setTimeout(ahead, 50, a); });
+document.addEventListener('pointerdown', (e) => { const a = e.target.closest('a[href]'); if (a) ahead(a); });
 
 // ---- groups
 // Opened and closed groups stay that way, also when the page loads again.
