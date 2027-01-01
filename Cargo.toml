@@ -18,7 +18,7 @@ path = "src/main.rs"
 anyhow = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "form", "tokio"] }
-tower-http = { version = "0.6", features = ["compression-gzip", "timeout"] }
+tower-http = { version = "0.7", features = ["compression-gzip", "timeout"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
